@@ -2,7 +2,7 @@
 
 Upload private documents and ask questions about them. Answers come from the document with page references (RAG).
 
-Status: authentication (signup / login / logout) is done. Document upload, RAG and chat are next.
+Status: authentication and document upload/management are done (PDF, DOCX, TXT). RAG, chat, citations and uploading new versions are next.
 
 ## Requirements
 Node 20+, Docker Desktop.
@@ -13,7 +13,8 @@ docker compose up -d      # Postgres (pgvector) + Redis, local-only ports
 npm install
 npm run migrate           # creates database tables
 npm run dev:api           # http://localhost:4000
-npm run dev:web           # http://localhost:3000  (run in a second terminal)
+npm run dev:worker        # background worker: processes uploads, deletes files (second terminal)
+npm run dev:web           # http://localhost:3000  (third terminal)
 ```
 
 ## Configuration (environment variables)
@@ -24,7 +25,12 @@ Defaults work for local development. Put overrides in `apps/api/.env` (git-ignor
 | `PORT` | 4000 | API port |
 | `DATABASE_URL` | `postgres://cwyd:cwyd@localhost:5432/cwyd` | matches docker-compose |
 | `JWT_SECRET` | dev-only value | **Required in production**; use a long random string |
-| `WEB_ORIGIN` | `http://localhost:3000` | allowed browser origin (CORS) |
+| `WEB_ORIGIN` | `http://localhost:3000` | allowed browser origin (CORS); also checked on uploads/deletes (CSRF) |
+| `UPLOAD_DIR` | `apps/api/uploads` | where uploaded files are stored (git-ignored) |
+| `MAX_FILE_BYTES` | 50 MB | largest single file |
+| `MAX_USER_DOCS` / `MAX_USER_BYTES` | 50 / 500 MB | per-user quota |
+| `MAX_PDF_PAGES` | 500 | longer PDFs are marked Failed |
+| `UPLOADS_PER_HOUR` | 30 | per-user upload rate limit |
 | `OPENAI_API_KEY` | (none) | needed from the RAG step onward |
 
 The web app reads `NEXT_PUBLIC_API_URL` (default `http://localhost:4000`).
@@ -35,7 +41,32 @@ Authentication currently uses **email and password** only (there is no Google or
 - Each user has a `token_version`; increasing it signs out all of that user's existing sessions.
 - Signup takes an optional full name; email and password are required (min 8 characters).
 
+## Documents (upload and management)
+- Supported: **PDF, DOCX, TXT**, up to 50 MB each; 50 documents / 500 MB per user. Everything is private to the logged-in user (other users get 404).
+- Flow: the API streams the file to disk, checks type and content (extension must match the real content; DOCX zip-bomb guard), stores metadata in Postgres and returns `Processing`. The **worker** then parses it and sets `Completed` or `Failed` (with a reason). Corrupt, encrypted or over-long PDFs fail; a valid scanned PDF with no text is `Completed` with a warning (no OCR yet).
+- Jobs live in Postgres (`document_versions`). Each claim gets a lease token, so only the worker that owns a job can finish it; crashed workers' jobs are re-claimed; after 3 attempts a job becomes `Failed`.
+- Deleting hides the document at once; the worker then deletes the file and rows (retrying with backoff on failure). `deletion_audit` keeps an append-only record that survives the deletion.
+- The worker also sweeps abandoned temp/orphan files; it never touches files owned by a document or an upload in progress.
+- Endpoints: `POST /documents`, `GET /documents`, `GET /documents/:id`, `GET /documents/:id/file`, `DELETE /documents/:id`. Mutating calls need the `Origin` of `WEB_ORIGIN` and header `X-Requested-With: docuchat`.
+- Run the worker (`npm run dev:worker`) or uploads will stay on `Processing`.
+
+### Optional: API + worker in Docker
+```
+set JWT_SECRET to a long random string, then:
+docker compose --profile app up -d --build
+```
+Both containers share the `uploads` volume. Use either these or the host `dev:api`/`dev:worker` (they have separate file stores), not both.
+**Backup/restore:** back up the Postgres volume `pgdata` and the file store together (`apps/api/uploads` on the host, or volume `uploads` in Docker), e.g. `docker run --rm -v chat-with-your-documents_uploads:/d -v %cd%:/b alpine tar czf /b/uploads.tgz -C /d .`. Restore the same way with `tar xzf`.
+Known limit: the per-user concurrent-upload counter is in memory, so it assumes a single API process.
+
+### Manual test
+1. Start everything (see Start), sign up, open **Documents**.
+2. Choose a PDF/DOCX/TXT: a progress bar shows, then the row shows **Processing**, then **Completed**.
+3. Try a `.exe` or a renamed text file as `.pdf`: it is rejected with a clear message.
+4. Click **View** to open the file; click **Delete** and confirm: the row vanishes at once and the file disappears from `uploads` shortly after.
+5. Sign up a second user: they cannot see or open the first user's documents.
+
 ## Tests
 ```
-npm test     # API tests (needs docker containers + migrate)
+npm test     # API tests: auth, uploads, privacy, deletion, worker (needs docker containers + migrate)
 ```

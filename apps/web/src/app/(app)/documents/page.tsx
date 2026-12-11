@@ -1,22 +1,96 @@
 "use client";
 
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useDocuments } from "@/lib/documents";
+import { uploadFile, validateFile, type UploadHandle } from "@/lib/upload";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { UploadDropzone } from "@/components/documents/UploadDropzone";
+import { UploadQueue, type UploadEntry } from "@/components/documents/UploadQueue";
 import { DocumentList } from "@/components/documents/DocumentList";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { DocumentIcon } from "@/components/ui/icons";
 
+const MAX_PARALLEL_UPLOADS = 2;
+
 export default function DocumentsPage() {
-  const { documents, loading } = useDocuments();
+  const { documents, usage, loading, error, refresh, remove } = useDocuments();
+  const [uploads, setUploads] = useState<UploadEntry[]>([]);
+  const handles = useRef(new Map<string, UploadHandle>());
+
+  const patch = useCallback((key: string, change: Partial<UploadEntry>) => {
+    setUploads((prev) => prev.map((u) => (u.key === key ? { ...u, ...change } : u)));
+  }, []);
+  const drop = useCallback((key: string) => {
+    handles.current.delete(key);
+    setUploads((prev) => prev.filter((u) => u.key !== key));
+  }, []);
+
+  const waiting = useRef<{ key: string; file: File }[]>([]);
+  const active = useRef(0);
+  const pumpRef = useRef<() => void>(() => {});
+
+  // The API allows a few uploads at once per user, so extra files wait their turn here.
+  const pump = useCallback(() => {
+    while (active.current < MAX_PARALLEL_UPLOADS && waiting.current.length > 0) {
+      const { key, file } = waiting.current.shift()!;
+      active.current++;
+      const handle = uploadFile(file, (percent) => patch(key, { percent, waiting: false }));
+      handles.current.set(key, handle);
+      patch(key, { waiting: false });
+      handle.promise
+        .then(async () => {
+          await refresh(); // the new document now shows up as Processing
+          drop(key);
+        })
+        .catch((e: Error) => {
+          if (e.message === "Upload cancelled.") drop(key);
+          else patch(key, { error: e.message });
+        })
+        .finally(() => {
+          active.current--;
+          pumpRef.current();
+        });
+    }
+  }, [patch, drop, refresh]);
+  useEffect(() => {
+    pumpRef.current = pump;
+  }, [pump]);
+
+  const start = useCallback(
+    (file: File) => {
+      const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const problem = usage ? validateFile(file, usage.maxFileBytes) : null;
+      setUploads((prev) => [...prev, { key, name: file.name, size: file.size, percent: 0, error: problem, waiting: !problem }]);
+      if (problem) return;
+      waiting.current.push({ key, file });
+      pump();
+    },
+    [usage, pump],
+  );
+
+  const cancel = useCallback(
+    (key: string) => {
+      const queued = waiting.current.findIndex((w) => w.key === key);
+      if (queued >= 0) {
+        waiting.current.splice(queued, 1);
+        drop(key);
+      } else handles.current.get(key)?.cancel();
+    },
+    [drop],
+  );
 
   return (
     <>
       <PageHeader title="Documents" description="Upload documents and ask questions about them." />
-      <UploadDropzone />
+      <UploadDropzone usage={usage} onFiles={(files) => files.forEach(start)} />
+      <UploadQueue items={uploads} onCancel={cancel} onDismiss={drop} />
 
       <h2 className="mb-3 mt-10 text-sm font-semibold uppercase tracking-wide text-slate-500">Your documents</h2>
-      {loading ? null : documents.length === 0 ? (
+      {error && documents.length === 0 ? (
+        <p role="alert" className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700 ring-1 ring-inset ring-red-200">
+          {error}
+        </p>
+      ) : loading ? null : documents.length === 0 ? (
         <div className="rounded-xl border border-slate-200 bg-white shadow-sm">
           <EmptyState
             icon={<DocumentIcon className="h-6 w-6" />}
@@ -25,7 +99,7 @@ export default function DocumentsPage() {
           />
         </div>
       ) : (
-        <DocumentList documents={documents} />
+        <DocumentList documents={documents} onDelete={remove} />
       )}
     </>
   );

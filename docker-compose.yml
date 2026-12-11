@@ -13,5 +13,34 @@ services:
     image: redis:7
     ports:
       - "127.0.0.1:6379:6379"
+  # Optional containerised API + worker: `docker compose --profile app up -d --build`.
+  # They share the `uploads` volume, so run either these OR `npm run dev:api` / `dev:worker` on the host, not both.
+  api:
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    environment: &api-env
+      DATABASE_URL: postgres://cwyd:cwyd@postgres:5432/cwyd
+      # Empty when unset: the API refuses to start in production without a real secret.
+      JWT_SECRET: ${JWT_SECRET:-}
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
+      UPLOAD_DIR: /data/uploads
+    ports:
+      - "127.0.0.1:4000:4000"
+    volumes:
+      - uploads:/data/uploads
+    depends_on: [postgres]
+  worker:
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    command: ["npx", "tsx", "src/worker.ts"]
+    environment: *api-env
+    volumes:
+      - uploads:/data/uploads
+    depends_on: [postgres]
 volumes:
   pgdata:
+  uploads:
