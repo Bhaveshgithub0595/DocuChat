@@ -23,6 +23,18 @@ export const config = {
   concurrentUploadsPerUser: 3,
   uploadTimeoutMs: 30 * 60 * 1000,
 
+  // Google Gemini (backend only). The key is never sent to the browser or logged.
+  geminiApiKey: process.env.GEMINI_API_KEY ?? "",
+  geminiChatModel: process.env.GEMINI_CHAT_MODEL || "gemini-2.5-flash",
+  geminiEmbeddingModel: process.env.GEMINI_EMBEDDING_MODEL || "gemini-embedding-2",
+  // Optional override (for a proxy or a local fake in tests); empty means the official endpoint.
+  geminiBaseUrl: process.env.GEMINI_BASE_URL ?? "",
+  geminiTimeoutMs: num(process.env.GEMINI_TIMEOUT_MS, 60 * 1000),
+  // Total requests per call including the first (the SDK retries 408/429/5xx/network errors between them).
+  geminiMaxAttempts: 3,
+  geminiRetryInitialDelaySec: 2,
+  geminiRetryMaxDelaySec: 20,
+
   // Background worker
   maxJobAttempts: 3,
   leaseMs: 5 * 60 * 1000,

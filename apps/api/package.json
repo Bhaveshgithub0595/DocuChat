@@ -9,9 +9,11 @@
     "build": "tsc",
     "migrate": "tsx src/db/migrate.ts",
     "backfill:chunks": "tsx src/backfill.ts",
+    "backfill:embeddings": "tsx src/backfill-embeddings.ts",
     "test": "vitest run"
   },
   "dependencies": {
+    "@google/genai": "^3.9.0",
     "argon2": "^0.41.1",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",

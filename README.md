@@ -31,7 +31,23 @@ Defaults work for local development. Put overrides in `apps/api/.env` (git-ignor
 | `MAX_USER_DOCS` / `MAX_USER_BYTES` | 50 / 500 MB | per-user quota |
 | `MAX_PDF_PAGES` | 500 | longer PDFs are marked Failed |
 | `UPLOADS_PER_HOUR` | 30 | per-user upload rate limit |
-| `OPENAI_API_KEY` | (none) | needed from the RAG step onward |
+| `GEMINI_API_KEY` | (none) | **Required to process documents.** Without it uploads fail with "AI is not configured" (documents with no readable text still complete). Backend only; never sent to the browser or logged |
+| `GEMINI_EMBEDDING_MODEL` | `gemini-embedding-2` | requested with `outputDimensionality` 1536 to fit the `vector(1536)` column |
+| `GEMINI_CHAT_MODEL` | `gemini-2.5-flash` | answer model (used from the chat milestone) |
+| `GEMINI_TIMEOUT_MS` | 60000 | per-request timeout |
+| `GEMINI_BASE_URL` | (Google's endpoint) | optional endpoint override, used only to point tests at a local fake |
+
+Example `apps/api/.env` (placeholders; there is no committed `.env.example` because this environment blocks creating it):
+```
+GEMINI_API_KEY=<your key from Google AI Studio>
+GEMINI_CHAT_MODEL=gemini-2.5-flash
+GEMINI_EMBEDDING_MODEL=gemini-embedding-2
+```
+**Where to put the key:** `apps/api/.env` for `npm run dev:api` / `npm run dev:worker` (both read it). For the Docker `app` profile, compose reads `GEMINI_API_KEY` from your shell or from a root `.env` (git-ignored) and gives it to both the `api` and `worker` containers. The key is never baked into an image (`.dockerignore` excludes `.env` files) and the web app never sees it (no `NEXT_PUBLIC_` variable; the Gemini SDK is only a dependency of `apps/api`).
+
+> **Privacy: Google Gemini free tier.** Document text (chunks) and, in the chat milestone, your questions and the retrieved excerpts are sent to Google's Gemini API. On Google's **free tier**, Google's terms allow submitted content to be used to improve its products, and this is **not** the same data treatment as the paid tier. Use only synthetic, public or dummy documents while the free tier is configured; do not upload personal, confidential or sensitive files. The chat UI must show this notice and record each user's acceptance before the first AI interaction (planned for the conversations/UI milestones; not built yet). Check Google's current terms before relying on this description.
+>
+> **Free-tier limits:** the free tier has low, changing requests-per-minute/day and token limits, which Google applies per project and does not guarantee. Large documents need many embedding requests and may be slowed or fail with "rate limiting" (the worker retries with backoff, up to 3 attempts). See your limits in Google AI Studio.
 
 The web app reads `NEXT_PUBLIC_API_URL` (default `http://localhost:4000`).
 
@@ -61,6 +77,19 @@ Authentication currently uses **email and password** only (there is no Google or
 - When a version is processed, its text is split into chunks (about 800 tokens, hard limit 8,000 bytes each, ~300 characters overlap) with locations: PDF page, DOCX heading path, TXT line range. Tables become table chunks with the header repeated; oversized tables or cells are split with labels, never truncated. Chunks are stored in the same transaction that activates the version (migration `007`); `chunks_complete_at` marks success. Embeddings are not created yet (`embeddings_complete_at` stays empty).
 - Existing documents: run `npm run backfill:chunks` once. It only adds chunks to active versions that have none; safe to repeat, never changes status, activation or files.
 - Limits: PDF tables are read as plain text; pictures/charts are not read; no OCR (scanned PDFs get zero chunks and a warning).
+
+### Embeddings (RAG step 2, Google Gemini)
+- After extraction and chunking, the worker sends each chunk's text to Gemini (`GEMINI_EMBEDDING_MODEL`, default `gemini-embedding-2`) and validates every vector (count, exactly 1536 dimensions, finite numbers). Chunks, vectors, `chunks_complete_at`, `embeddings_complete_at` and the activation are saved in **one transaction**, so a version never becomes active with missing embeddings. A failure leaves the old active version and its vectors untouched.
+- **Request format:** one `batchEmbedContents` call (via the official `@google/genai` SDK) per batch of at most 96 chunks / 200 KB. Each chunk is its own `content` item with `outputDimensionality: 1536`, so every chunk gets its own vector (a plain list of strings would be merged into one embedding). The API key is sent as the `x-goog-api-key` header. The 96-item cap stays below Gemini's documented 100-requests-per-batch limit.
+- **1536 dimensions:** `gemini-embedding-2` natively produces 3072 dimensions and supports shorter outputs (Google recommends 768, 1536 or 3072; it re-normalises shorter outputs). The existing `chunks.embedding vector(1536)` column and HNSW cosine index are unchanged, so no migration is needed.
+- **Text convention (important for retrieval):** `gemini-embedding-2` has no task-type parameter, so the task is written into the text. Chunks are embedded as `title: none | text: <chunk>`; user questions must be embedded as `task: question answering | query: <question>`. Both helpers live in `apps/api/src/ai/embed.ts` (`documentEmbeddingText`, `queryEmbeddingText`; `embedTexts(..., { kind: "query" })`). The prefix is added only to the request; stored chunk text is never modified. The retrieval milestone must use the query helper, and changing either format means re-embedding everything.
+- **Retries:** the SDK retries 408/429/5xx and network errors with backoff, at most 3 attempts per request (set deliberately in `ai/client.ts`; the app adds no second retry layer inside a call). If that fails, the worker's normal job retry applies (3 attempts, backoff). Permanent errors (bad key, permission, unknown model, bad request, wrong dimensions) fail the version with a safe message and are not retried. Provider messages are never shown or logged. Embedding stops at the job deadline (lease minus 20 s).
+- Zero-chunk documents (scanned PDFs) make no Gemini request and get both markers.
+- **Existing documents:** run `npm run backfill:chunks` then `npm run backfill:embeddings` (both safe to repeat). **Vectors made by OpenAI are not compatible with Gemini vectors.** If any documents were embedded with OpenAI, run `npm run backfill:embeddings -- --reembed` from `apps/api` (`cd apps/api`) once to replace the vectors of all active versions (one transaction per version; text, status and activation are untouched; repeating it is harmless). Non-active (superseded) versions are not re-embedded and are never used for retrieval. The local development database had no OpenAI-embedded documents (the OpenAI step was only tested against a fake), so nothing needs re-embedding there; the real-key check was never run against OpenAI.
+- Limits: a retried job re-embeds all chunks (vectors are not cached between attempts); a very large document must embed within one 5-minute lease and within free-tier quotas or it is retried and eventually fails; no Excel or OCR; there is no per-vector model marker, so `--reembed` re-embeds everything.
+- Optional real-key check (never part of `npm test`; use a small dummy TXT only): set the key in `apps/api/.env`, restart `npm run dev:api` and `npm run dev:worker`, upload it, then:
+  `docker compose exec -T postgres psql -U cwyd -d cwyd -c "select v.embeddings_complete_at, v.chunk_count, count(c.id) chunks, count(c.embedding) embedded, min(vector_dims(c.embedding)) dims from document_versions v left join chunks c on c.version_id=v.id group by v.id"`
+  Expect `embedded = chunks = chunk_count` and `dims = 1536`. A scanned PDF shows `chunk_count 0` with `embeddings_complete_at` set and no request in your Google AI Studio usage.
 
 ### Optional: API + worker in Docker
 ```

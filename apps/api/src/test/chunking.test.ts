@@ -8,6 +8,7 @@ import { claimNextJob, completeJob, processAvailableJobs } from "../worker/queue
 import { backfillChunks } from "../worker/backfill.js";
 import { runCleanupOnce, runVersionCleanupOnce } from "../worker/cleanup.js";
 import { makeDocx, makePdf } from "./fixtures.js";
+import { fakeGemini, vectorFor } from "./fakeGemini.js";
 import { del, dropTestUsers, newUser, upload, uploadVersion, useTempUploadDir, type TestUser } from "./helpers.js";
 
 let dir: string;
@@ -219,12 +220,12 @@ describe("extraction and storage", () => {
     const u = await newUser();
     const id = await processed(u, makePdf(["alpha page one content", "bravo page two content", "charlie page three content"]), "p.pdf");
     const v = await ver(id, 1);
-    expect(v).toMatchObject({ status: "ready", is_active: true, chunk_count: 3, chunks_complete_at: expect.any(Date), embeddings_complete_at: null });
+    expect(v).toMatchObject({ status: "ready", is_active: true,     chunk_count: 3, chunks_complete_at: expect.any(Date), embeddings_complete_at: expect.any(Date) });
     const rows = await chunksOf(v.id);
-    expect(rows.map((r) => [r.chunk_index, r.page_start, r.page_end, r.type, r.embedding])).toEqual([
-      [0, 1, 1, "text", null],
-      [1, 2, 2, "text", null],
-      [2, 3, 3, "text", null],
+        expect(rows.map((r) => [r.chunk_index, r.page_start, r.page_end, r.type, r.embedding !== null])).toEqual([
+          [0, 1, 1, "text", true],
+          [1, 2, 2, "text", true],
+          [2, 3, 3, "text", true],
     ]);
     expect(rows[1].content).toContain("bravo page two content");
     expect(rows.every((r) => r.user_id === u.id && r.document_id === id)).toBe(true);
@@ -261,7 +262,8 @@ describe("extraction and storage", () => {
     const u = await newUser();
     const id = await processed(u, makePdf(["", ""]), "scan.pdf");
     const v = await ver(id, 1);
-    expect(v).toMatchObject({ status: "ready", is_active: true, chunk_count: 0, chunks_complete_at: expect.any(Date), embeddings_complete_at: null });
+    expect(v).toMatchObject({ status: "ready", is_active: true, chunk_count: 0, chunks_complete_at: expect.any(Date), embeddings_complete_at: expect.any(Date) });
+    expect(fakeGemini.requests).toHaveLength(0); // nothing to embed, so no Gemini request
     expect(v.warning).toMatch(/scanned|No selectable text/i);
     expect(await chunksOf(v.id)).toHaveLength(0);
   });
@@ -276,7 +278,7 @@ describe("extraction and storage", () => {
 
 describe("chunk storage safety", () => {
   const fake = (n: number): ChunkInput[] =>
-    Array.from({ length: n }, (_, i) => ({ index: i, type: "text", content: `chunk ${i}`, pageStart: null, pageEnd: null, sectionPath: null, overlapChars: 0 }));
+    Array.from({ length: n }, (_, i) => ({ index: i, type: "text", content: `chunk ${i}`, pageStart: null, pageEnd: null, sectionPath: null, overlapChars: 0, embedding: vectorFor(`chunk ${i}`) }));
 
   async function activeWithChunks(u: TestUser) {
     const id = await processed(u, "version one text", "r.txt");
@@ -296,7 +298,7 @@ describe("chunk storage safety", () => {
     expect(await ver(id, 1)).toMatchObject({ is_active: true });
   });
 
-  it("is idempotent when an earlier attempt already stored the chunks", async () => {
+  it("keeps chunks that are already complete (chunks and embeddings) when a retry arrives", async () => {
     const u = await newUser();
     const { id, v1, before } = await activeWithChunks(u);
     await uploadVersion(u, id, "version two text", "r2.txt").expect(201);
@@ -305,7 +307,7 @@ describe("chunk storage safety", () => {
       `INSERT INTO chunks (user_id, document_id, version_id, chunk_index, type, content) VALUES ($1,$2,$3,0,'text','earlier attempt')`,
       [u.id, id, job.id],
     );
-    await pool.query("UPDATE document_versions SET chunks_complete_at=now(), chunk_count=1 WHERE id=$1", [job.id]);
+    await pool.query("UPDATE document_versions SET chunks_complete_at=now(), embeddings_complete_at=now(), chunk_count=1 WHERE id=$1", [job.id]);
 
     expect(await completeJob(job, { pageCount: null, warning: null, chunks: fake(3) })).toBe(true);
     const rows = await chunksOf(job.id);
@@ -404,7 +406,7 @@ describe("backfill", () => {
   /** Makes a version look like it was processed before chunking existed. */
   async function makeLegacy(versionId: string) {
     await pool.query("DELETE FROM chunks WHERE version_id=$1", [versionId]);
-    await pool.query("UPDATE document_versions SET chunks_complete_at=NULL, chunk_count=NULL WHERE id=$1", [versionId]);
+    await pool.query("UPDATE document_versions SET chunks_complete_at=NULL, embeddings_complete_at=NULL, chunk_count=NULL WHERE id=$1", [versionId]);
   }
   const strict = (v: any) => {
     const { chunks_complete_at, chunk_count, ...rest } = v;
@@ -458,7 +460,7 @@ describe("backfill", () => {
     const u = await newUser();
     const id = await processed(u, "partial", "l.txt");
     const v = await ver(id, 1);
-    await pool.query("UPDATE document_versions SET chunks_complete_at=NULL, chunk_count=NULL WHERE id=$1", [v.id]); // rows remain
+    await pool.query("UPDATE document_versions SET chunks_complete_at=NULL, embeddings_complete_at=NULL, chunk_count=NULL WHERE id=$1", [v.id]); // rows remain
     const before = await chunksOf(v.id);
 
     const r = await backfillChunks({ userId: u.id });

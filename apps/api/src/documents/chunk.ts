@@ -30,6 +30,8 @@ export interface ChunkInput {
   sectionPath: string | null;
   /** Leading characters of `content` that repeat the previous chunk (text overlap). Not stored. */
   overlapChars: number;
+  /** Set by the embedding step (1536 numbers); absent for chunks that have not been embedded. */
+  embedding?: number[];
 }
 
 export interface ChunkResult {

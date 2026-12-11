@@ -4,6 +4,8 @@ import { pool } from "../db/pool.js";
 import { PermanentError, processStoredFile } from "../documents/extract.js";
 import { applyRetention } from "../documents/retention.js";
 import { storeChunks } from "../documents/chunkstore.js";
+import { embedChunks } from "../ai/embed.js";
+import { AiTemporaryError } from "../ai/client.js";
 import type { ChunkInput } from "../documents/chunk.js";
 
 export interface Job {
@@ -95,7 +97,7 @@ export async function completeJob(job: Job, result: { pageCount: number | null; 
     const { n, original_name: name } = own.rows[0] as { n: number; original_name: string };
 
     // Chunks of this version are stored in the same transaction as its activation, so a failure leaves neither.
-    await storeChunks(client, { versionId: job.id, documentId: job.document_id, userId: job.user_id, chunks: result.chunks });
+    await storeChunks(client, { versionId: job.id, documentId: job.document_id, userId: job.user_id, chunks: result.chunks }, { requireEmbeddings: true });
 
     const cur = await client.query("SELECT id, n FROM document_versions WHERE document_id=$1 AND is_active FOR UPDATE", [job.document_id]);
     if (cur.rows[0] && cur.rows[0].n > n) {
@@ -152,20 +154,36 @@ export async function retryJob(job: Job) {
   return rowCount === 1;
 }
 
+/** True while this worker still holds the lease, so it does not pay for embeddings it could not save. */
+async function holdsLease(job: Job) {
+  const { rowCount } = await pool.query(
+    "SELECT 1 FROM document_versions WHERE id=$1 AND lease_token=$2 AND status='processing' AND locked_until > now()",
+    [job.id, job.lease_token],
+  );
+  return rowCount === 1;
+}
+
 export async function runJob(job: Job) {
   let timer: NodeJS.Timeout | undefined;
+  const startedAt = Date.now();
   try {
-    const result = await Promise.race([
+    const extracted = await Promise.race([
       processStoredFile(job),
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error("timeout")), config.jobTimeoutMs);
       }),
     ]);
-    await completeJob(job, result);
+    clearTimeout(timer);
+    if (!(await holdsLease(job))) return;
+    // Embeddings are made before the transaction, so no database lock is held during network calls. They are saved
+    // together with the chunks and the activation in completeJob. Zero chunks means no Gemini request at all.
+    const chunks = await embedChunks(extracted.chunks, { deadline: startedAt + config.leaseMs - 20_000 });
+    await completeJob(job, { ...extracted, chunks });
   } catch (e) {
     if (e instanceof PermanentError) await failJob(job, e.message);
     else {
-      console.error(`[worker] job ${job.id} attempt ${job.attempts} failed:`, e);
+      // AI errors are already sanitised; others are logged as before.
+      console.error(`[worker] job ${job.id} attempt ${job.attempts} failed:`, e instanceof AiTemporaryError ? e.message : e);
       await retryJob(job);
     }
   } finally {
