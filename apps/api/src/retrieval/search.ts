@@ -106,7 +106,7 @@ const SEARCH_SQL = `
 const toVectorLiteral = (v: number[]) => `[${v.join(",")}]`;
 
 /** Turns provider failures into safe API errors. Provider text, keys and document content never reach the client. */
-function safeEmbedError(e: unknown): Error {
+export function safeAiError(e: unknown): Error {
   if (e instanceof AiNotConfiguredError) return new HttpError(503, "ai_not_configured", "Search is unavailable because the AI service is not configured.");
   if (e instanceof AiTemporaryError) return new HttpError(503, "ai_unavailable", "The AI service is temporarily unavailable or busy. Please try again shortly.");
   if (e instanceof PermanentError) return new HttpError(502, "ai_error", "The AI service could not process this request.");
@@ -139,7 +139,7 @@ export async function searchPassages(
   try {
     [vector] = await embedTexts([query], { kind: "query", deadline: Date.now() + QUERY_EMBED_BUDGET_MS });
   } catch (e) {
-    throw safeEmbedError(e);
+    throw safeAiError(e);
   }
 
   const { rows } = await pool.query(SEARCH_SQL, [

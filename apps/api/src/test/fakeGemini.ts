@@ -60,11 +60,33 @@ function textsOf(body: any): string[] {
   return out;
 }
 
+const isGenerate = (r: FakeRequest) => /:generateContent$/.test(r.path.split("?")[0]);
+
+/** A generateContent reply whose model output is this JSON object (the structured answer the app asks for). */
+export const answerBody = (obj: unknown) => ({
+  candidates: [{ content: { role: "model", parts: [{ text: JSON.stringify(obj) }] }, finishReason: "STOP" }],
+});
+/** A generateContent reply with arbitrary raw model text. */
+export const textBody = (text: string, finishReason = "STOP") => ({ candidates: [{ content: { role: "model", parts: [{ text }] }, finishReason }] });
+
 class FakeGemini {
   server?: http.Server;
   url = "";
   requests: FakeRequest[] = [];
   private queue: Handler[] = [];
+  private genQueue: Handler[] = [];
+  /** Like next(), but only consumed by generateContent (chat) requests, so embedding and chat replies cannot be mixed up. */
+  nextGenerate(h: Handler, times = 1) {
+    for (let i = 0; i < times; i++) this.genQueue.push(h);
+  }
+  /** Chat (generateContent) requests received so far. */
+  generateRequests() {
+    return this.requests.filter(isGenerate);
+  }
+  /** Embedding requests received so far. */
+  embedRequests() {
+    return this.requests.filter((r) => !isGenerate(r));
+  }
   /** Replies to the next request(s) with this handler; falls through to the default when it returns undefined. */
   next(h: Handler, times = 1) {
     for (let i = 0; i < times; i++) this.queue.push(h);
@@ -72,6 +94,7 @@ class FakeGemini {
   reset() {
     this.requests = [];
     this.queue = [];
+    this.genQueue = [];
   }
   /** Every embedded text received so far, in order. */
   inputs() {
@@ -93,7 +116,7 @@ class FakeGemini {
         const key = req.headers["x-goog-api-key"];
         const fr: FakeRequest = { path: req.url ?? "", key: Array.isArray(key) ? key[0] : key, body, texts: textsOf(body) };
         this.requests.push(fr);
-        const handler = this.queue.shift();
+        const handler = (isGenerate(fr) ? this.genQueue : this.queue).shift();
         let reply: FakeReply | undefined = handler?.(fr);
         if (!reply) {
           reply = /:(batchEmbedContents|embedContent)$/.test(fr.path.split("?")[0])

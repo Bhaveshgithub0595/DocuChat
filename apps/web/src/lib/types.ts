@@ -63,23 +63,42 @@ export interface ConsentState {
   disclosure: ConsentDisclosure;
 }
 
-export interface RetrievedPassage {
+export type AnswerOutcome = "answered" | "insufficient_evidence" | "unrelated" | "unsupported";
+
+/** A source under an answer. Built by the server from a passage that was retrieved for that question. */
+export interface Citation {
+  n: number;
   chunkId: string;
   documentId: string;
   documentName: string;
   version: number;
   chunkIndex: number;
-  type: "text" | "table" | "figure";
   pageStart: number | null; // null when the file has no pages (e.g. TXT)
   pageEnd: number | null;
   sectionPath: string | null;
-  text: string;
-  similarity: number;
-  matchedBy: ("vector" | "keyword")[];
-  score: number;
+  quote: string | null; // a verified word-for-word excerpt, or null
+  excerpt: string;
 }
 
-export interface SearchResponse {
-  status: "ok" | "no_searchable_content" | "no_matches";
-  results: RetrievedPassage[];
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  outcome: AnswerOutcome | null;
+  citations: Citation[];
+  scope: { documentId: string; documentName: string } | null;
+  createdAt: string;
+}
+
+export interface Conversation {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChatExchange {
+  conversation: Conversation;
+  messages: ChatMessage[];
+  replayed?: boolean;
 }

@@ -114,14 +114,11 @@ export function DocumentList({
         >
           Versions ({doc.versionCount})
         </Button>
-        {/* Chat is built in a later milestone, so it stays disabled. */}
         <ButtonLink
           href={`/chat?doc=${doc.id}`}
           size="sm"
           variant="secondary"
-          aria-disabled="true"
-          tabIndex={-1}
-          className="pointer-events-none opacity-50"
+          {...(doc.status === "ready" ? {} : { "aria-disabled": true, tabIndex: -1, className: "pointer-events-none opacity-50" })}
         >
           <ChatIcon className="h-4 w-4" />
           Chat

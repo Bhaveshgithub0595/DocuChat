@@ -9,6 +9,7 @@ import { HttpError } from "../errors.js";
 import { storage } from "../storage.js";
 import { requireAuth, type AuthedRequest } from "../middleware/auth.js";
 import { csrfGuard } from "../middleware/csrf.js";
+import { removeChatContentForDocument } from "../chat/service.js";
 import { FILE_TYPES, checkContent, typeFromName, type FileType } from "../documents/sniff.js";
 
 export const documentsRouter = Router();
@@ -123,6 +124,7 @@ documentsRouter.delete("/:id", async (req, res, next) => {
         req.params.id,
         uid(req),
       ]);
+      await removeChatContentForDocument(client, uid(req), req.params.id);
     }
     await client.query("COMMIT");
     res.status(202).json({ status: "deleting" });

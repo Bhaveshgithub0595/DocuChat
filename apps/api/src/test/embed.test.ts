@@ -73,7 +73,7 @@ describe("configuration", () => {
       for (const k of ["GEMINI_CHAT_MODEL", "GEMINI_EMBEDDING_MODEL", "GEMINI_TIMEOUT_MS", "GEMINI_BASE_URL"]) delete process.env[k];
       vi.resetModules();
       let c = (await import("../config.js")).config;
-      expect([c.geminiChatModel, c.geminiEmbeddingModel, c.geminiTimeoutMs, c.geminiBaseUrl]).toEqual(["gemini-2.5-flash", "gemini-embedding-2", 60000, ""]);
+      expect([c.geminiChatModel, c.geminiEmbeddingModel, c.geminiTimeoutMs, c.geminiBaseUrl]).toEqual(["gemini-3.5-flash-lite", "gemini-embedding-2", 60000, ""]);
 
       process.env.GEMINI_CHAT_MODEL = "gemini-2.5-pro";
       process.env.GEMINI_EMBEDDING_MODEL = "gemini-embedding-001";

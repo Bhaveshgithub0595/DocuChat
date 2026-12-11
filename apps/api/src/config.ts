@@ -25,7 +25,7 @@ export const config = {
 
   // Google Gemini (backend only). The key is never sent to the browser or logged.
   geminiApiKey: process.env.GEMINI_API_KEY ?? "",
-  geminiChatModel: process.env.GEMINI_CHAT_MODEL || "gemini-2.5-flash",
+  geminiChatModel: process.env.GEMINI_CHAT_MODEL || "gemini-3.5-flash-lite",
   geminiEmbeddingModel: process.env.GEMINI_EMBEDDING_MODEL || "gemini-embedding-2",
   // Optional override (for a proxy or a local fake in tests); empty means the official endpoint.
   geminiBaseUrl: process.env.GEMINI_BASE_URL ?? "",

@@ -60,6 +60,16 @@ export function geminiClient() {
  */
 export function toSafeAiError(e: unknown): Error {
   if (e instanceof PermanentError || e instanceof AiTemporaryError) return e;
+  const safe = classifyProviderError(e);
+  // Diagnostics only: HTTP status, error class names and our own safe message. Never the provider message, request or key.
+  const status = (e as any)?.status;
+  console.warn(
+    `[ai] provider call failed: status=${typeof status === "number" ? status : "none"} cause=${String((e as any)?.name ?? "unknown").slice(0, 60)} -> ${safe.constructor.name}: ${safe.message}`,
+  );
+  return safe;
+}
+
+function classifyProviderError(e: unknown): Error {
   const status = typeof (e as any)?.status === "number" ? ((e as any).status as number) : undefined;
   if (status === 401 || status === 403) return new PermanentError("The AI service rejected the server's credentials. Ask the administrator to check the API key.");
   if (status === 404) return new PermanentError("The AI service does not know the configured model. Check GEMINI_EMBEDDING_MODEL and GEMINI_CHAT_MODEL.");
