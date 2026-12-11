@@ -35,6 +35,10 @@ export const config = {
   geminiRetryInitialDelaySec: 2,
   geminiRetryMaxDelaySec: 20,
 
+  // Retrieval. A passage found only by meaning (no shared keyword) is dropped when its cosine similarity to the question
+  // is not above this. 0 means "only drop passages with no positive relation"; calibrate with real documents before raising it.
+  retrievalMinSimilarity: Math.min(num(process.env.RETRIEVAL_MIN_SIMILARITY, 0), 0.99),
+
   // Background worker
   maxJobAttempts: 3,
   leaseMs: 5 * 60 * 1000,

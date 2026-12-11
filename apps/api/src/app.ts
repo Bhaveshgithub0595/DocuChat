@@ -7,6 +7,7 @@ import { config } from "./config.js";
 import { HttpError } from "./errors.js";
 import { authRouter } from "./routes/auth.js";
 import { documentsRouter } from "./routes/documents.js";
+import { aiRouter } from "./routes/ai.js";
 
 export function createApp() {
   const app = express();
@@ -18,6 +19,7 @@ export function createApp() {
   app.get("/health", (_req, res) => res.json({ ok: true }));
   app.use("/auth", authRouter);
   app.use("/documents", documentsRouter);
+  app.use("/ai", aiRouter);
   app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     if (err instanceof HttpError) return res.status(err.status).json({ error: err.message, code: err.code });
     if (err instanceof multer.MulterError) {

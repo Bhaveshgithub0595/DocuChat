@@ -50,3 +50,36 @@ export interface User {
   email: string;
   name?: string | null;
 }
+
+export interface ConsentDisclosure {
+  version: number;
+  title: string;
+  points: string[];
+}
+
+export interface ConsentState {
+  accepted: boolean;
+  acceptedAt: string | null;
+  disclosure: ConsentDisclosure;
+}
+
+export interface RetrievedPassage {
+  chunkId: string;
+  documentId: string;
+  documentName: string;
+  version: number;
+  chunkIndex: number;
+  type: "text" | "table" | "figure";
+  pageStart: number | null; // null when the file has no pages (e.g. TXT)
+  pageEnd: number | null;
+  sectionPath: string | null;
+  text: string;
+  similarity: number;
+  matchedBy: ("vector" | "keyword")[];
+  score: number;
+}
+
+export interface SearchResponse {
+  status: "ok" | "no_searchable_content" | "no_matches";
+  results: RetrievedPassage[];
+}

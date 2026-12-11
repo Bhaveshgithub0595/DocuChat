@@ -8,7 +8,7 @@ export default function ChatPage() {
   const { documents } = useDocuments();
   return (
     <>
-      <PageHeader title="Chat" description="Ask questions in plain language and get answers with page references." />
+      <PageHeader title="Search" description="Find the passages of your documents that match a question, with their source and page." />
       <ChatWindow documents={documents} />
     </>
   );

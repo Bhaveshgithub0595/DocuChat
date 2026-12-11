@@ -23,10 +23,10 @@ export function ChatWelcome() {
       <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-indigo-50 text-indigo-600">
         <QuoteIcon className="h-6 w-6" />
       </div>
-      <h2 className="text-base font-semibold text-slate-900">Ask anything about your document</h2>
+      <h2 className="text-base font-semibold text-slate-900">Search your documents</h2>
       <p className="mt-1 max-w-sm text-sm text-slate-500">
-        Answers will include the exact page or sheet they came from, with a link to that spot in your document.
-        If the answer isn&apos;t in the document, you&apos;ll be told so.
+        Ask a question in plain language to find the passages that match it, with the document, version and page they came from.
+        Written answers with page links are coming in a later step.
       </p>
     </div>
   );
