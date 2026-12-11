@@ -1,0 +1,23 @@
+# dependencies / build output
+node_modules
+dist
+.next
+out
+*.tsbuildinfo
+next-env.d.ts
+
+# secrets and local config (never commit)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# uploaded user files and local data
+storage
+uploads
+
+# logs / OS
+*.log
+.DS_Store
+Thumbs.db

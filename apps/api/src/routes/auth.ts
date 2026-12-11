@@ -1,0 +1,66 @@
+import { Router } from "express";
+import argon2 from "argon2";
+import rateLimit from "express-rate-limit";
+import { z } from "zod";
+import { pool } from "../db/pool.js";
+import { COOKIE, requireAuth, signToken, type AuthedRequest } from "../middleware/auth.js";
+import { config } from "../config.js";
+
+const creds = z.object({
+  email: z.string().email().max(254).transform((s) => s.toLowerCase()),
+  password: z.string().min(8).max(128),
+});
+
+const limiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 50, standardHeaders: true, legacyHeaders: false });
+
+const cookieOpts = {
+  httpOnly: true,
+  sameSite: "lax" as const,
+  secure: config.isProd,
+  maxAge: 7 * 24 * 3600 * 1000,
+};
+
+const DUMMY_HASH = await argon2.hash("not-a-real-password");
+
+export const authRouter = Router();
+
+authRouter.post("/signup", limiter, async (req, res) => {
+  const parsed = creds.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Valid email and password (min 8 chars) required" });
+  const { email, password } = parsed.data;
+  const hash = await argon2.hash(password);
+  try {
+    const { rows } = await pool.query(
+      "INSERT INTO users(email, password_hash) VALUES ($1,$2) RETURNING id, email",
+      [email, hash],
+    );
+    res.cookie(COOKIE, signToken(rows[0].id), cookieOpts).status(201).json(rows[0]);
+  } catch (e: any) {
+    if (e.code === "23505") return res.status(409).json({ error: "Email already registered" });
+    throw e;
+  }
+});
+
+authRouter.post("/login", limiter, async (req, res) => {
+  const parsed = creds.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid credentials" });
+  const { email, password } = parsed.data;
+  const { rows } = await pool.query("SELECT id, email, password_hash FROM users WHERE email=$1", [email]);
+  const user = rows[0];
+  // Always run a hash check so response time doesn't reveal whether the email exists
+  const ok = await argon2.verify(user?.password_hash ?? DUMMY_HASH, password);
+  if (!user || !ok) {
+    return res.status(401).json({ error: "Invalid credentials" });
+  }
+  res.cookie(COOKIE, signToken(user.id), cookieOpts).json({ id: user.id, email: user.email });
+});
+
+authRouter.post("/logout", (_req, res) => {
+  res.clearCookie(COOKIE, { httpOnly: true, sameSite: "lax", secure: config.isProd }).status(204).end();
+});
+
+authRouter.get("/me", requireAuth, async (req, res) => {
+  const { rows } = await pool.query("SELECT id, email FROM users WHERE id=$1", [(req as AuthedRequest).userId]);
+  if (!rows[0]) return res.status(401).json({ error: "Not authenticated" });
+  res.json(rows[0]);
+});
