@@ -29,6 +29,12 @@ Defaults work for local development. Put overrides in `apps/api/.env` (git-ignor
 
 The web app reads `NEXT_PUBLIC_API_URL` (default `http://localhost:4000`).
 
+## Authentication
+Authentication currently uses **email and password** only (there is no Google or other third-party sign-in).
+- Passwords are hashed with argon2; sessions are JWTs in an HttpOnly, SameSite=Lax cookie (7 days).
+- Each user has a `token_version`; increasing it signs out all of that user's existing sessions.
+- Signup takes an optional full name; email and password are required (min 8 characters).
+
 ## Tests
 ```
 npm test     # API tests (needs docker containers + migrate)

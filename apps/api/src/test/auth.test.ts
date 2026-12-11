@@ -51,4 +51,30 @@ describe("auth", () => {
     await request(app).post("/auth/login").set("Content-Type", "application/json").send("{bad json").expect(400);
     await request(app).get("/auth/me").set("Cookie", "cwyd_token=abc.def.ghi").expect(401);
   });
+
+  it("stores the optional full name and returns it from signup, login and /me", async () => {
+    const named = `n${Date.now()}@example.com`;
+    const agent = request.agent(app);
+    const s = await agent.post("/auth/signup").send({ email: named, password: "password123", name: "Ada Lovelace" }).expect(201);
+    expect(s.body.name).toBe("Ada Lovelace");
+    expect((await agent.get("/auth/me").expect(200)).body.name).toBe("Ada Lovelace");
+    expect((await request(app).post("/auth/login").send({ email: named, password: "password123" }).expect(200)).body.name).toBe("Ada Lovelace");
+    await pool.query("DELETE FROM users WHERE email=$1", [named]);
+  });
+
+  it("signs out all existing sessions when token_version changes, while a fresh login works", async () => {
+    const old = request.agent(app);
+    await old.post("/auth/login").send({ email, password: "password123" }).expect(200);
+    await old.get("/auth/me").expect(200);
+    await pool.query("UPDATE users SET token_version=token_version+1 WHERE email=$1", [email]);
+    await old.get("/auth/me").expect(401);
+    const fresh = request.agent(app);
+    await fresh.post("/auth/login").send({ email, password: "password123" }).expect(200);
+    await fresh.get("/auth/me").expect(200);
+  });
+
+  it("has no Google sign-in routes", async () => {
+    await request(app).get("/auth/google").expect(404);
+    await request(app).get("/auth/google/callback").expect(404);
+  });
 });

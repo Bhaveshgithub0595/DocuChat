@@ -7,7 +7,9 @@ export function Logo({ className = "" }: { className?: string }) {
           <path d="M14 3v5h5M9 14h6" />
         </svg>
       </div>
-      <span className="text-base font-semibold tracking-tight">DocChat</span>
+      <span className="text-base font-semibold tracking-tight">
+        Docu<span className="text-indigo-600">Chat</span>
+      </span>
     </div>
   );
 }

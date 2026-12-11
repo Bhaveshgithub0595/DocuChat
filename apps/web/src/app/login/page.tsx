@@ -1,5 +1,10 @@
-import AuthForm from "@/components/auth/AuthForm";
+import { AuthShell } from "@/components/auth/AuthShell";
+import LoginForm from "@/components/auth/LoginForm";
 
 export default function LoginPage() {
-  return <AuthForm mode="login" />;
+  return (
+    <AuthShell>
+      <LoginForm />
+    </AuthShell>
+  );
 }

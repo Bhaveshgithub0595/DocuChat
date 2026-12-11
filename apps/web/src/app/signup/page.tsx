@@ -1,5 +1,10 @@
-import AuthForm from "@/components/auth/AuthForm";
+import { AuthShell } from "@/components/auth/AuthShell";
+import SignupForm from "@/components/auth/SignupForm";
 
 export default function SignupPage() {
-  return <AuthForm mode="signup" />;
+  return (
+    <AuthShell>
+      <SignupForm />
+    </AuthShell>
+  );
 }

@@ -14,7 +14,7 @@ const nav = [
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
   const { user, logout } = useAuth();
-  const initial = user.email[0]?.toUpperCase() ?? "?";
+  const initial = (user.name || user.email)[0]?.toUpperCase() ?? "?";
 
   return (
     <div className="flex h-full flex-col bg-white">
@@ -47,8 +47,9 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           </div>
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-medium text-slate-900" title={user.email}>
-              {user.email}
+              {user.name || user.email}
             </p>
+            {user.name && <p className="truncate text-xs text-slate-500">{user.email}</p>}
           </div>
         </div>
         <button
