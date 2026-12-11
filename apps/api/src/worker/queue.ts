@@ -3,6 +3,8 @@ import type { PoolClient } from "pg";
 import { pool } from "../db/pool.js";
 import { PermanentError, processStoredFile } from "../documents/extract.js";
 import { applyRetention } from "../documents/retention.js";
+import { storeChunks } from "../documents/chunkstore.js";
+import type { ChunkInput } from "../documents/chunk.js";
 
 export interface Job {
   id: string;
@@ -79,7 +81,7 @@ async function inTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise
  * The document row lock serialises this against other activations, new uploads and deletion.
  * A version older than the one already active is never activated (it is retired as superseded instead).
  */
-export async function completeJob(job: Job, result: { pageCount: number | null; warning: string | null }) {
+export async function completeJob(job: Job, result: { pageCount: number | null; warning: string | null; chunks: ChunkInput[] }) {
   return inTransaction(async (client) => {
     const doc = await client.query("SELECT 1 FROM documents WHERE id=$1 AND status='active' FOR UPDATE", [job.document_id]);
     if (doc.rowCount !== 1) return false;
@@ -91,6 +93,9 @@ export async function completeJob(job: Job, result: { pageCount: number | null; 
     );
     if (own.rowCount !== 1) return false;
     const { n, original_name: name } = own.rows[0] as { n: number; original_name: string };
+
+    // Chunks of this version are stored in the same transaction as its activation, so a failure leaves neither.
+    await storeChunks(client, { versionId: job.id, documentId: job.document_id, userId: job.user_id, chunks: result.chunks });
 
     const cur = await client.query("SELECT id, n FROM document_versions WHERE document_id=$1 AND is_active FOR UPDATE", [job.document_id]);
     if (cur.rows[0] && cur.rows[0].n > n) {

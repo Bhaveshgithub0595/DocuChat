@@ -108,9 +108,9 @@ describe("job ownership and retries", () => {
     expect(second.lease_token).not.toBe(first.lease_token);
     expect(second.attempts).toBe(2);
 
-    expect(await completeJob(first, { pageCount: null, warning: null })).toBe(false);
+    expect(await completeJob(first, { pageCount: null, warning: null, chunks: [] })).toBe(false);
     expect((await version(t.versionId)).status).toBe("processing");
-    expect(await completeJob(second, { pageCount: null, warning: null })).toBe(true);
+    expect(await completeJob(second, { pageCount: null, warning: null, chunks: [] })).toBe(true);
     expect(await retryJob(first)).toBe(false);
     expect((await version(t.versionId)).status).toBe("ready");
   });
@@ -160,7 +160,7 @@ describe("job ownership and retries", () => {
     const t = await uploaded(u, "x", "1.txt");
     const job = (await claimNextJob({ userId: u.id }))!;
     await del(u, t.docId).expect(202);
-    expect(await completeJob(job, { pageCount: null, warning: null })).toBe(false);
+    expect(await completeJob(job, { pageCount: null, warning: null, chunks: [] })).toBe(false);
     expect((await version(t.versionId)).is_active).toBe(false);
   });
 

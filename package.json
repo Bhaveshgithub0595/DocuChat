@@ -7,6 +7,7 @@
     "dev:worker": "npm run dev:worker -w apps/api",
     "dev:web": "npm run dev -w apps/web",
     "migrate": "npm run migrate -w apps/api",
+    "backfill:chunks": "npm run backfill:chunks -w apps/api",
     "test": "npm run test -w apps/api"
   }
 }

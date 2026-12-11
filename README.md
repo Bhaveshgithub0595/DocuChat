@@ -57,6 +57,11 @@ Authentication currently uses **email and password** only (there is no Google or
 - Endpoints: `POST /documents/:id/versions`, `GET /documents/:id/versions`, `GET /documents/:id/file?version=n`. Migration `006` adds the schema.
 - Manual test: upload a TXT, click **New version** with another file, watch the "being processed" note, then open **Versions**. Upload a corrupt PDF as a new version: the previous version stays active and the failure shows with "file was removed". No rollback yet.
 
+### Text extraction and chunking (RAG step 1)
+- When a version is processed, its text is split into chunks (about 800 tokens, hard limit 8,000 bytes each, ~300 characters overlap) with locations: PDF page, DOCX heading path, TXT line range. Tables become table chunks with the header repeated; oversized tables or cells are split with labels, never truncated. Chunks are stored in the same transaction that activates the version (migration `007`); `chunks_complete_at` marks success. Embeddings are not created yet (`embeddings_complete_at` stays empty).
+- Existing documents: run `npm run backfill:chunks` once. It only adds chunks to active versions that have none; safe to repeat, never changes status, activation or files.
+- Limits: PDF tables are read as plain text; pictures/charts are not read; no OCR (scanned PDFs get zero chunks and a warning).
+
 ### Optional: API + worker in Docker
 ```
 set JWT_SECRET to a long random string, then:

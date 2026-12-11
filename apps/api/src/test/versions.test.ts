@@ -209,7 +209,7 @@ describe("activation ordering", () => {
       [id, v1.user_id, `users/${v1.user_id}/${id}/versions/fake3`],
     );
 
-    expect(await completeJob(job, { pageCount: null, warning: null })).toBe(true);
+    expect(await completeJob(job, { pageCount: null, warning: null, chunks: [] })).toBe(true);
     expect(await row(id, 2)).toMatchObject({ status: "superseded", is_active: false });
     expect(await row(id, 3)).toMatchObject({ status: "ready", is_active: true });
     expect((await pool.query("SELECT name FROM documents WHERE id=$1", [id])).rows[0].name).toBe("report.txt"); // name not taken from the older file
@@ -221,7 +221,7 @@ describe("activation ordering", () => {
     await uploadVersion(u, id, "two", "two.txt").expect(201);
     const job = (await claimNextJob({ userId: u.id }))!;
     await del(u, id).expect(202);
-    expect(await completeJob(job, { pageCount: null, warning: null })).toBe(false);
+    expect(await completeJob(job, { pageCount: null, warning: null, chunks: [] })).toBe(false);
     expect((await row(id, 2)).is_active).toBe(false);
   });
 });

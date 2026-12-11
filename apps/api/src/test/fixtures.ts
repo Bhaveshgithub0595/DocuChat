@@ -32,12 +32,12 @@ export function makePdf(pages: string[], opts: { encrypted?: boolean } = {}): Bu
 }
 
 /** Builds a .docx-shaped zip (stored, no compression). `fakeSize` lies about the uncompressed size to mimic a zip bomb. */
-export function makeDocx(text: string, opts: { fakeSize?: number; omitDocument?: boolean } = {}): Buffer {
+export function makeDocx(text: string, opts: { fakeSize?: number; omitDocument?: boolean; bodyXml?: string } = {}): Buffer {
   const entries: { name: string; data: Buffer }[] = [
     {
       name: "[Content_Types].xml",
       data: Buffer.from(
-        `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+        `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`,
       ),
     },
     {
@@ -47,11 +47,27 @@ export function makeDocx(text: string, opts: { fakeSize?: number; omitDocument?:
       ),
     },
   ];
+  entries.push(
+    {
+      name: "word/styles.xml",
+      data: Buffer.from(
+        `<?xml version="1.0" encoding="UTF-8"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${[1, 2, 3]
+          .map((n) => `<w:style w:type="paragraph" w:styleId="Heading${n}"><w:name w:val="heading ${n}"/></w:style>`)
+          .join("")}</w:styles>`,
+      ),
+    },
+    {
+      name: "word/_rels/document.xml.rels",
+      data: Buffer.from(
+        `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`,
+      ),
+    },
+  );
   if (!opts.omitDocument) {
     entries.push({
       name: "word/document.xml",
       data: Buffer.from(
-        `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:body></w:document>`,
+        `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${opts.bodyXml ?? `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`}</w:body></w:document>`,
       ),
     });
   }
@@ -91,3 +107,4 @@ export function makeDocx(text: string, opts: { fakeSize?: number; omitDocument?:
   eocd.writeUInt32LE(offset, 16);
   return Buffer.concat([...locals, cd, eocd]);
 }
+
