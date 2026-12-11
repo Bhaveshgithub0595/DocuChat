@@ -129,11 +129,11 @@ describe("file download", () => {
   it("serves bytes with safe headers and supports ranges", async () => {
     const res = await upload(a, "0123456789", "range.txt").expect(201);
     const id = res.body.document.id;
+    await a.agent.get(`/documents/${id}/file`).expect(404); // not processed yet: never served
+    await processAvailableJobs({ userId: a.id });
     const full = await a.agent.get(`/documents/${id}/file`).expect(200);
     expect(full.headers["x-content-type-options"]).toBe("nosniff");
     expect(full.headers["cache-control"]).toMatch(/no-store/);
-    // not ready yet: forced download, never inline
-    expect(full.headers["content-disposition"]).toMatch(/^attachment/);
     const part = await a.agent.get(`/documents/${id}/file`).set("Range", "bytes=2-4").expect(206);
     expect(part.text ?? part.body.toString()).toBe("234");
     await a.agent.get(`/documents/${id}/file`).set("Range", "bytes=50-60").expect(416);

@@ -44,6 +44,13 @@ export const upload = (u: TestUser, content: Buffer | string, filename: string) 
     .set("X-Requested-With", "docuchat")
     .attach("file", Buffer.isBuffer(content) ? content : Buffer.from(content), filename);
 
+export const uploadVersion = (u: TestUser, docId: string, content: Buffer | string, filename: string) =>
+  u.agent
+    .post(`/documents/${docId}/versions`)
+    .set("Origin", ORIGIN())
+    .set("X-Requested-With", "docuchat")
+    .attach("file", Buffer.isBuffer(content) ? content : Buffer.from(content), filename);
+
 export const del = (u: TestUser, id: string) =>
   u.agent.delete(`/documents/${id}`).set("Origin", ORIGIN()).set("X-Requested-With", "docuchat");
 

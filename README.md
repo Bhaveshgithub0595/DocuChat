@@ -2,7 +2,7 @@
 
 Upload private documents and ask questions about them. Answers come from the document with page references (RAG).
 
-Status: authentication and document upload/management are done (PDF, DOCX, TXT). RAG, chat, citations and uploading new versions are next.
+Status: authentication and document upload/management are done (PDF, DOCX, TXT). document versioning is done. RAG, chat and citations are next.
 
 ## Requirements
 Node 20+, Docker Desktop.
@@ -49,6 +49,13 @@ Authentication currently uses **email and password** only (there is no Google or
 - The worker also sweeps abandoned temp/orphan files; it never touches files owned by a document or an upload in progress.
 - Endpoints: `POST /documents`, `GET /documents`, `GET /documents/:id`, `GET /documents/:id/file`, `DELETE /documents/:id`. Mutating calls need the `Origin` of `WEB_ORIGIN` and header `X-Requested-With: docuchat`.
 - Run the worker (`npm run dev:worker`) or uploads will stay on `Processing`.
+
+### Versions
+- **New version** on a document uploads a replacement (any supported type). The current active version stays available while the new one uploads and processes; it becomes active only when processing succeeds, and only then does the displayed name change. If it fails, the old version stays active and the failure is kept in the history.
+- One version in flight per document (409 otherwise). A late-finishing older version never replaces a newer active one.
+- The latest 5 versions are kept (plus up to 5 failed records). The active version is never cleaned up. Failed versions keep their history row, but their file is removed by the worker (a missing file counts as success, so cleanup is crash-safe). Quota counts only files still stored.
+- Endpoints: `POST /documents/:id/versions`, `GET /documents/:id/versions`, `GET /documents/:id/file?version=n`. Migration `006` adds the schema.
+- Manual test: upload a TXT, click **New version** with another file, watch the "being processed" note, then open **Versions**. Upload a corrupt PDF as a new version: the previous version stays active and the failure shows with "file was removed". No rollback yet.
 
 ### Optional: API + worker in Docker
 ```

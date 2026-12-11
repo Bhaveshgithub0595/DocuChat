@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useDocuments } from "@/lib/documents";
+import type { DocumentItem } from "@/lib/types";
 import { uploadFile, validateFile, type UploadHandle } from "@/lib/upload";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { UploadDropzone } from "@/components/documents/UploadDropzone";
@@ -25,16 +26,16 @@ export default function DocumentsPage() {
     setUploads((prev) => prev.filter((u) => u.key !== key));
   }, []);
 
-  const waiting = useRef<{ key: string; file: File }[]>([]);
+  const waiting = useRef<{ key: string; file: File; documentId?: string }[]>([]);
   const active = useRef(0);
   const pumpRef = useRef<() => void>(() => {});
 
   // The API allows a few uploads at once per user, so extra files wait their turn here.
   const pump = useCallback(() => {
     while (active.current < MAX_PARALLEL_UPLOADS && waiting.current.length > 0) {
-      const { key, file } = waiting.current.shift()!;
+      const { key, file, documentId } = waiting.current.shift()!;
       active.current++;
-      const handle = uploadFile(file, (percent) => patch(key, { percent, waiting: false }));
+      const handle = uploadFile(file, (percent) => patch(key, { percent, waiting: false }), documentId);
       handles.current.set(key, handle);
       patch(key, { waiting: false });
       handle.promise
@@ -57,12 +58,13 @@ export default function DocumentsPage() {
   }, [pump]);
 
   const start = useCallback(
-    (file: File) => {
+    (file: File, target?: DocumentItem) => {
       const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       const problem = usage ? validateFile(file, usage.maxFileBytes) : null;
-      setUploads((prev) => [...prev, { key, name: file.name, size: file.size, percent: 0, error: problem, waiting: !problem }]);
+      const label = target ? `${file.name} (new version of ${target.name})` : file.name;
+      setUploads((prev) => [...prev, { key, name: label, size: file.size, percent: 0, error: problem, waiting: !problem }]);
       if (problem) return;
-      waiting.current.push({ key, file });
+      waiting.current.push({ key, file, documentId: target?.id });
       pump();
     },
     [usage, pump],
@@ -82,7 +84,7 @@ export default function DocumentsPage() {
   return (
     <>
       <PageHeader title="Documents" description="Upload documents and ask questions about them." />
-      <UploadDropzone usage={usage} onFiles={(files) => files.forEach(start)} />
+      <UploadDropzone usage={usage} onFiles={(files) => files.forEach((f) => start(f))} />
       <UploadQueue items={uploads} onCancel={cancel} onDismiss={drop} />
 
       <h2 className="mb-3 mt-10 text-sm font-semibold uppercase tracking-wide text-slate-500">Your documents</h2>
@@ -99,7 +101,7 @@ export default function DocumentsPage() {
           />
         </div>
       ) : (
-        <DocumentList documents={documents} onDelete={remove} />
+        <DocumentList documents={documents} onDelete={remove} onNewVersion={(doc, file) => start(file, doc)} />
       )}
     </>
   );

@@ -1,6 +1,6 @@
 import { pool } from "./db/pool.js";
 import { processAvailableJobs } from "./worker/queue.js";
-import { runCleanupOnce } from "./worker/cleanup.js";
+import { runCleanupOnce, runVersionCleanupOnce } from "./worker/cleanup.js";
 import { reconcileOnce, sweepOnce } from "./worker/sweep.js";
 
 const POLL_MS = 2000;
@@ -14,6 +14,7 @@ let lastReconcile = 0;
 async function tick() {
   await processAvailableJobs();
   await runCleanupOnce();
+  await runVersionCleanupOnce();
   const now = Date.now();
   if (now - lastSweep > SWEEP_MS) {
     lastSweep = now;

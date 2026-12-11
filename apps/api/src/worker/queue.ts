@@ -1,6 +1,8 @@
 import { config } from "../config.js";
+import type { PoolClient } from "pg";
 import { pool } from "../db/pool.js";
 import { PermanentError, processStoredFile } from "../documents/extract.js";
+import { applyRetention } from "../documents/retention.js";
 
 export interface Job {
   id: string;
@@ -22,7 +24,7 @@ export async function failExhausted(scope?: { userId?: string }) {
   const { rowCount } = await pool.query(
     `UPDATE document_versions
         SET status='failed', error='Processing did not finish after several attempts.',
-            finished_at=now(), locked_until=NULL, lease_token=NULL
+            finished_at=now(), locked_until=NULL, lease_token=NULL, next_cleanup_at=now()
       WHERE attempts >= $1
         AND (status='uploaded' OR (status='processing' AND locked_until < now()))
         AND ($2::uuid IS NULL OR user_id = $2)`,
@@ -56,28 +58,81 @@ export async function claimNextJob(scope?: { userId?: string }): Promise<Job | n
   return rows[0] ?? null;
 }
 
-/** Only the current lease holder, on a still-active document, can mark a version ready. */
-export async function completeJob(job: Job, result: { pageCount: number | null; warning: string | null }) {
-  const { rowCount } = await pool.query(
-    `UPDATE document_versions v
-        SET status='ready', is_active=true, page_count=$3, warning=$4, error=NULL,
-            activated_at=now(), finished_at=now(), locked_until=NULL
-      WHERE v.id=$1 AND v.lease_token=$2 AND v.status='processing'
-        AND EXISTS (SELECT 1 FROM documents d WHERE d.id = v.document_id AND d.status = 'active')`,
-    [job.id, job.lease_token, result.pageCount, result.warning],
-  );
-  return rowCount === 1;
+async function inTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const out = await fn(client);
+    await client.query("COMMIT");
+    return out;
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
 }
 
-export async function failJob(job: Job, message: string) {
-  const { rowCount } = await pool.query(
-    `UPDATE document_versions
-        SET status='failed', error=$3, finished_at=now(), locked_until=NULL, lease_token=NULL
-      WHERE id=$1 AND lease_token=$2 AND status='processing'`,
-    [job.id, job.lease_token, message],
-  );
-  return rowCount === 1;
+/**
+ * Activates a processed version. Only the current lease holder, on a still-active document, can do this, and in one
+ * transaction: the previously active version is superseded, this one becomes active and the document takes its file name.
+ * The document row lock serialises this against other activations, new uploads and deletion.
+ * A version older than the one already active is never activated (it is retired as superseded instead).
+ */
+export async function completeJob(job: Job, result: { pageCount: number | null; warning: string | null }) {
+  return inTransaction(async (client) => {
+    const doc = await client.query("SELECT 1 FROM documents WHERE id=$1 AND status='active' FOR UPDATE", [job.document_id]);
+    if (doc.rowCount !== 1) return false;
+
+    const own = await client.query(
+      `SELECT n, original_name FROM document_versions
+        WHERE id=$1 AND lease_token=$2 AND status='processing' FOR UPDATE`,
+      [job.id, job.lease_token],
+    );
+    if (own.rowCount !== 1) return false;
+    const { n, original_name: name } = own.rows[0] as { n: number; original_name: string };
+
+    const cur = await client.query("SELECT id, n FROM document_versions WHERE document_id=$1 AND is_active FOR UPDATE", [job.document_id]);
+    if (cur.rows[0] && cur.rows[0].n > n) {
+      await client.query(
+        `UPDATE document_versions SET status='superseded', page_count=$2, warning=$3, error=NULL,
+                finished_at=now(), locked_until=NULL, lease_token=NULL WHERE id=$1`,
+        [job.id, result.pageCount, result.warning],
+      );
+    } else {
+      if (cur.rows[0]) {
+        await client.query("UPDATE document_versions SET is_active=false, status='superseded' WHERE id=$1", [cur.rows[0].id]);
+      }
+      await client.query(
+        `UPDATE document_versions
+            SET status='ready', is_active=true, page_count=$2, warning=$3, error=NULL,
+                activated_at=now(), finished_at=now(), locked_until=NULL
+          WHERE id=$1`,
+        [job.id, result.pageCount, result.warning],
+      );
+      await client.query("UPDATE documents SET name=$2 WHERE id=$1", [job.document_id, name]);
+    }
+    await applyRetention(client, job.document_id);
+    return true;
+  });
 }
+
+/** Marks the version Failed (its row and reason stay as history) and schedules removal of its file. The active version is untouched. */
+export async function failJob(job: Job, message: string) {
+  return inTransaction(async (client) => {
+    await client.query("SELECT 1 FROM documents WHERE id=$1 FOR UPDATE", [job.document_id]);
+    const { rowCount } = await client.query(
+      `UPDATE document_versions
+          SET status='failed', error=$3, finished_at=now(), locked_until=NULL, lease_token=NULL, next_cleanup_at=now()
+        WHERE id=$1 AND lease_token=$2 AND status='processing'`,
+      [job.id, job.lease_token, message],
+    );
+    if (rowCount !== 1) return false;
+    await applyRetention(client, job.document_id);
+    return true;
+  });
+}
+
 
 /** Temporary problem: queue again with exponential backoff, unless attempts are used up. */
 export async function retryJob(job: Job) {

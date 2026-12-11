@@ -35,8 +35,8 @@ export function useDocuments() {
     void refresh();
   }, [refresh]);
 
-  // Poll only while something is still being processed.
-  const anyProcessing = documents.some((d) => d.status === "processing");
+  // Poll only while something (a document or a new version of one) is still being processed.
+  const anyProcessing = documents.some((d) => d.status === "processing" || d.pendingVersion?.status === "processing");
   useEffect(() => {
     if (!anyProcessing) return;
     const t = setInterval(() => void refresh(), POLL_MS);

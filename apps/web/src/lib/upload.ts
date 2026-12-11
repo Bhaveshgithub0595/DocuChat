@@ -8,11 +8,11 @@ export interface UploadHandle {
   cancel: () => void;
 }
 
-/** Upload with real progress (fetch can't report upload progress, XMLHttpRequest can). */
-export function uploadFile(file: File, onProgress: (percent: number) => void): UploadHandle {
+/** Uploads a new document, or (with documentId) a new version of an existing one. XMLHttpRequest because fetch can't report upload progress. */
+export function uploadFile(file: File, onProgress: (percent: number) => void, documentId?: string): UploadHandle {
   const xhr = new XMLHttpRequest();
   const promise = new Promise<DocumentItem>((resolve, reject) => {
-    xhr.open("POST", `${API_URL}/documents`);
+    xhr.open("POST", documentId ? `${API_URL}/documents/${documentId}/versions` : `${API_URL}/documents`);
     xhr.withCredentials = true;
     for (const [k, v] of Object.entries(CSRF_HEADERS)) xhr.setRequestHeader(k, v);
     xhr.upload.onprogress = (e) => {
