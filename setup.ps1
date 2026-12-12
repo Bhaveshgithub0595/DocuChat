@@ -23,8 +23,16 @@ if (-not (Find-Docker)) {
   }
 }
 
-docker info *> $null
-if ($LASTEXITCODE -ne 0) {
+function Docker-Ready {
+  # Native stderr must not abort the script while Docker Desktop is still starting.
+  $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  docker info 2>&1 | Out-Null
+  $ok = ($LASTEXITCODE -eq 0)
+  $ErrorActionPreference = $old
+  return $ok
+}
+
+if (-not (Docker-Ready)) {
   $desktop = Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'
   if (Test-Path $desktop) {
     Write-Host 'Starting Docker Desktop (the first start can take a few minutes; accept any prompts it shows)...'
@@ -33,11 +41,10 @@ if ($LASTEXITCODE -ne 0) {
   $ready = $false
   for ($i = 0; $i -lt 60; $i++) {
     Start-Sleep -Seconds 5
-    docker info *> $null
-    if ($LASTEXITCODE -eq 0) { $ready = $true; break }
+    if (Docker-Ready) { $ready = $true; break }
   }
   if (-not $ready) {
-    Write-Host 'Docker did not become ready. Open Docker Desktop, wait until it is running, then run this script again.' -ForegroundColor Red
+    Write-Host 'Docker did not become ready. Quit Docker Desktop from the tray icon, open it again, wait until it says running, then run this script again.' -ForegroundColor Red
     exit 1
   }
 }
