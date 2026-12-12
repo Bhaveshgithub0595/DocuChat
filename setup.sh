@@ -79,4 +79,17 @@ if [ -z "$key" ]; then
 fi
 
 echo "Starting DocuChat (the first build takes a few minutes). Open http://localhost:3000 when it is ready. Ctrl+C stops it."
+(
+  i=0
+  while [ "$i" -lt 120 ]; do
+    if curl -fsS -o /dev/null http://localhost:3000/login 2>/dev/null; then
+      if command -v open >/dev/null 2>&1; then open http://localhost:3000
+      elif command -v xdg-open >/dev/null 2>&1; then xdg-open http://localhost:3000 >/dev/null 2>&1
+      fi
+      break
+    fi
+    i=$((i + 1)); sleep 5
+  done
+) &
+
 $DOCKER compose --profile app up --build
