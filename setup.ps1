@@ -75,9 +75,10 @@ if (-not $key) {
 Set-Content -Path $envFile -Value $lines -Encoding ascii
 
 Write-Host 'Starting DocuChat (the first build takes a few minutes). Open http://localhost:3000 when it is ready. Ctrl+C stops it.'
+$env:COMPOSE_MENU = 'false'
 Start-Job -ScriptBlock {
   for ($i = 0; $i -lt 120; $i++) {
-    try { Invoke-WebRequest -Uri 'http://localhost:3000/login' -UseBasicParsing -TimeoutSec 3 | Out-Null; Start-Process 'http://localhost:3000'; break } catch { Start-Sleep -Seconds 5 }
+    try { Invoke-WebRequest -Uri 'http://localhost:3000/login' -UseBasicParsing -TimeoutSec 3 | Out-Null; Start-Process 'cmd.exe' -ArgumentList '/c start "" http://localhost:3000' -WindowStyle Hidden; break } catch { Start-Sleep -Seconds 5 }
   }
 } | Out-Null
 
