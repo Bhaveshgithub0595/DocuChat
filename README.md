@@ -6,7 +6,7 @@ Status: complete and verified locally. Authentication, private document upload a
 
 ## Quick start (one command)
 
-You need only a **free Gemini API key** (no card): https://aistudio.google.com/apikey. The script offers to install and start **Docker** for you if it is missing (winget on Windows, Homebrew on macOS, the official installer on Linux). On Windows, Docker Desktop may need a restart after its first install; just run the script again.
+You need only a **free Gemini API key** (no card): https://aistudio.google.com/apikey. The script installs and starts **Docker** for you if it is missing (winget on Windows, Homebrew on macOS, the official installer on Linux). On Windows, Docker Desktop may need a restart after its first install; just run the script again.
 
 ```
 git clone https://github.com/Bhaveshgithub0595/DocuChat.git

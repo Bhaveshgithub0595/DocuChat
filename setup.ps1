@@ -11,9 +11,7 @@ function Find-Docker {
 }
 
 if (-not (Find-Docker)) {
-  Write-Host 'Docker is not installed.'
-  $ans = Read-Host 'Install Docker Desktop now with winget? (needs internet and admin approval) [Y/n]'
-  if ($ans -match '^[nN]') { Write-Host 'Install Docker Desktop first: https://www.docker.com/products/docker-desktop' -ForegroundColor Red; exit 1 }
+  Write-Host 'Docker is not installed. Installing Docker Desktop with winget (Windows may show one admin prompt)...'
   if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
     Write-Host 'winget is not available. Install Docker Desktop manually: https://www.docker.com/products/docker-desktop' -ForegroundColor Red
     exit 1

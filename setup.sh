@@ -15,10 +15,7 @@ wait_for_docker() {
 }
 
 if ! command -v docker >/dev/null 2>&1; then
-  echo "Docker is not installed."
-  printf "Install it now? (needs internet; may ask for your password) [Y/n]: "
-  read -r ans || ans=""
-  case "$ans" in n|N) echo "Install Docker first: https://docs.docker.com/get-docker/" >&2; exit 1 ;; esac
+  echo "Docker is not installed. Installing it now (may ask for your password)..."
   case "$(uname -s)" in
     Darwin)
       if ! command -v brew >/dev/null 2>&1; then
