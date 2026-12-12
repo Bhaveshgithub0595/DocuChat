@@ -2,6 +2,7 @@ import { pool } from "./db/pool.js";
 import { processAvailableJobs } from "./worker/queue.js";
 import { runCleanupOnce, runVersionCleanupOnce } from "./worker/cleanup.js";
 import { reconcileOnce, sweepOnce } from "./worker/sweep.js";
+import { aiConfigLogLine } from "./ai/client.js";
 
 const POLL_MS = 2000;
 const SWEEP_MS = 5 * 60 * 1000;
@@ -28,6 +29,7 @@ async function tick() {
 
 async function main() {
   console.log("[worker] started");
+  console.log(`[worker] ${aiConfigLogLine()}`);
   while (!stopping) {
     try {
       await tick();

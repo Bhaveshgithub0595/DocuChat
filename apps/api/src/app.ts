@@ -12,6 +12,7 @@ import { aiRouter } from "./routes/ai.js";
 export function createApp() {
   const app = express();
   app.disable("x-powered-by");
+  if (config.trustProxy > 0) app.set("trust proxy", config.trustProxy);
   app.use(helmet());
   app.use(cors({ origin: config.webOrigin, credentials: true }));
   app.use(express.json({ limit: "1mb" }));

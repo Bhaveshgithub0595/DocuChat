@@ -4,9 +4,10 @@ import { pool } from "../db/pool.js";
 import { PermanentError, processStoredFile } from "../documents/extract.js";
 import { applyRetention } from "../documents/retention.js";
 import { storeChunks } from "../documents/chunkstore.js";
-import { embedChunks } from "../ai/embed.js";
+import { EmbeddingRequeue, embedChunksResumable } from "../ai/embed.js";
 import { AiTemporaryError } from "../ai/client.js";
 import type { ChunkInput } from "../documents/chunk.js";
+import { LeaseLostError, loadStaged, saveStagedBatch } from "./stage.js";
 
 export interface Job {
   id: string;
@@ -18,6 +19,8 @@ export interface Job {
   sha256: string;
   attempts: number;
   lease_token: string;
+  /** First time any worker claimed this version; the processing cap counts from here across attempts and requeues. */
+  started_at: Date;
 }
 
 /**
@@ -25,16 +28,22 @@ export interface Job {
  * This also covers jobs whose worker crashed on the last attempt (processing with an expired lease).
  */
 export async function failExhausted(scope?: { userId?: string }) {
-  const { rowCount } = await pool.query(
-    `UPDATE document_versions
-        SET status='failed', error='Processing did not finish after several attempts.',
-            finished_at=now(), locked_until=NULL, lease_token=NULL, next_cleanup_at=now()
-      WHERE attempts >= $1
-        AND (status='uploaded' OR (status='processing' AND locked_until < now()))
-        AND ($2::uuid IS NULL OR user_id = $2)`,
-    [config.maxJobAttempts, scope?.userId ?? null],
+  // Saved embedding progress of the failed versions is removed in the same statement.
+  const { rows } = await pool.query(
+    `WITH f AS (
+       UPDATE document_versions
+          SET status='failed', error=CASE WHEN attempts >= $1 THEN 'Processing did not finish after several attempts.'
+                                          ELSE 'Processing took longer than the allowed time.' END,
+              finished_at=now(), locked_until=NULL, lease_token=NULL, next_cleanup_at=now()
+        WHERE (attempts >= $1 OR started_at < now() - make_interval(secs => $3))
+          AND (status='uploaded' OR (status='processing' AND locked_until < now()))
+          AND ($2::uuid IS NULL OR user_id = $2)
+        RETURNING id
+     ), d AS (DELETE FROM embedding_stage WHERE version_id IN (SELECT id FROM f))
+     SELECT count(*)::int AS n FROM f`,
+    [config.maxJobAttempts, scope?.userId ?? null, config.processingCapMs / 1000],
   );
-  return rowCount ?? 0;
+  return (rows[0]?.n as number) ?? 0;
 }
 
 /** Atomically claim one job (new, retry due, or abandoned by a crashed worker). Each claim gets a fresh lease token. */
@@ -56,7 +65,7 @@ export async function claimNextJob(scope?: { userId?: string }): Promise<Job | n
         SET status='processing', attempts = v.attempts + 1, lease_token = gen_random_uuid(),
             locked_until = now() + make_interval(secs => $2), started_at = COALESCE(v.started_at, now())
        FROM c WHERE v.id = c.id
-     RETURNING v.id, v.document_id, v.user_id, v.storage_key, v.file_type, v.size_bytes, v.sha256, v.attempts, v.lease_token`,
+     RETURNING v.id, v.document_id, v.user_id, v.storage_key, v.file_type, v.size_bytes, v.sha256, v.attempts, v.lease_token, v.started_at`,
     [config.maxJobAttempts, config.leaseMs / 1000, scope?.userId ?? null],
   );
   return rows[0] ?? null;
@@ -119,6 +128,7 @@ export async function completeJob(job: Job, result: { pageCount: number | null; 
       );
       await client.query("UPDATE documents SET name=$2 WHERE id=$1", [job.document_id, name]);
     }
+    await client.query("DELETE FROM embedding_stage WHERE version_id=$1", [job.id]);
     await applyRetention(client, job.document_id);
     return true;
   });
@@ -135,21 +145,41 @@ export async function failJob(job: Job, message: string) {
       [job.id, job.lease_token, message],
     );
     if (rowCount !== 1) return false;
+    await client.query("DELETE FROM embedding_stage WHERE version_id=$1", [job.id]);
     await applyRetention(client, job.document_id);
     return true;
   });
 }
 
+const overCap = (job: Job) => Date.now() - new Date(job.started_at).getTime() >= config.processingCapMs;
+const CAP_MESSAGE = "Processing took longer than the allowed time. Please upload the file again.";
 
-/** Temporary problem: queue again with exponential backoff, unless attempts are used up. */
+/** Temporary problem: queue again with exponential backoff, unless attempts or the overall processing time are used up. */
 export async function retryJob(job: Job) {
   if (job.attempts >= config.maxJobAttempts) return failJob(job, "Processing failed after several attempts. Please upload the file again.");
+  if (overCap(job)) return failJob(job, CAP_MESSAGE);
   const delaySecs = (config.retryBaseMs / 1000) * 2 ** (job.attempts - 1);
   const { rowCount } = await pool.query(
     `UPDATE document_versions
         SET status='uploaded', locked_until=NULL, lease_token=NULL, next_attempt_at = now() + make_interval(secs => $3)
       WHERE id=$1 AND lease_token=$2 AND status='processing'`,
     [job.id, job.lease_token, delaySecs],
+  );
+  return rowCount === 1;
+}
+
+/**
+ * Saved progress exists and the provider asked us to wait (or the lease is nearly over): run again later without using up
+ * a job attempt. The overall processing cap still applies, so this cannot go on forever. Saved vectors are kept.
+ */
+export async function requeueJob(job: Job, delayMs: number) {
+  if (overCap(job)) return failJob(job, CAP_MESSAGE);
+  const { rowCount } = await pool.query(
+    `UPDATE document_versions
+        SET status='uploaded', attempts = GREATEST(attempts - 1, 0), locked_until=NULL, lease_token=NULL,
+            next_attempt_at = now() + make_interval(secs => $3)
+      WHERE id=$1 AND lease_token=$2 AND status='processing'`,
+    [job.id, job.lease_token, Math.max(delayMs, 1000) / 1000],
   );
   return rowCount === 1;
 }
@@ -175,13 +205,33 @@ export async function runJob(job: Job) {
     ]);
     clearTimeout(timer);
     if (!(await holdsLease(job))) return;
-    // Embeddings are made before the transaction, so no database lock is held during network calls. They are saved
-    // together with the chunks and the activation in completeJob. Zero chunks means no Gemini request at all.
-    const chunks = await embedChunks(extracted.chunks, { deadline: startedAt + config.leaseMs - 20_000 });
-    await completeJob(job, { ...extracted, chunks });
+    if (overCap(job)) {
+      await failJob(job, CAP_MESSAGE);
+      return;
+    }
+    // Embeddings are made before the activation transaction, so no database lock is held during network calls. Every
+    // finished batch is saved (with a lease check and a lease extension) so a retry or a crash resumes where it stopped.
+    // The chunks are stored with the activation in completeJob. Zero chunks means no Gemini request at all.
+    let leaseEnd = startedAt + config.leaseMs;
+    const capEnd = new Date(job.started_at).getTime() + config.processingCapMs;
+    const model = config.geminiEmbeddingModel;
+    const chunks = await embedChunksResumable(extracted.chunks, {
+      staged: await loadStaged(job.id),
+      deadline: () => Math.min(leaseEnd - 20_000, capEnd),
+      onBatch: async (items) => {
+        await saveStagedBatch(job, model, items);
+        leaseEnd = Date.now() + config.leaseMs;
+      },
+    });
+    if (!(await completeJob(job, { ...extracted, chunks }))) return;
   } catch (e) {
-    if (e instanceof PermanentError) await failJob(job, e.message);
-    else {
+    if (e instanceof LeaseLostError) {
+      console.warn(`[worker] job ${job.id} lost its lease; another worker owns it now`);
+    } else if (e instanceof PermanentError) await failJob(job, e.message);
+    else if (e instanceof EmbeddingRequeue) {
+      console.warn(`[worker] job ${job.id} paused for ${Math.round(e.delayMs / 1000)}s: ${e.message}`);
+      await requeueJob(job, e.delayMs);
+    } else {
       // AI errors are already sanitised; others are logged as before.
       console.error(`[worker] job ${job.id} attempt ${job.attempts} failed:`, e instanceof AiTemporaryError ? e.message : e);
       await retryJob(job);

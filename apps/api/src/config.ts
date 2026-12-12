@@ -13,6 +13,10 @@ export const config = {
   jwtSecret: process.env.JWT_SECRET || "dev-only-secret-change-me",
   webOrigin: process.env.WEB_ORIGIN ?? "http://localhost:3000",
   isProd: process.env.NODE_ENV === "production",
+  // Number of reverse proxies in front of the API (0 = none). Docker Compose sets 1 (the Next.js proxy).
+  trustProxy: Number.isInteger(Number(process.env.TRUST_PROXY)) ? Number(process.env.TRUST_PROXY) : 0,
+  // Cookies are Secure in production unless COOKIE_SECURE=false (plain-http local Docker). Set true behind HTTPS.
+  cookieSecure: process.env.COOKIE_SECURE ? process.env.COOKIE_SECURE === "true" : process.env.NODE_ENV === "production",
 
   uploadDir: path.resolve(process.cwd(), process.env.UPLOAD_DIR ?? "uploads"),
   maxFileBytes: num(process.env.MAX_FILE_BYTES, 50 * 1024 * 1024),
@@ -44,6 +48,21 @@ export const config = {
   leaseMs: 5 * 60 * 1000,
   jobTimeoutMs: 3 * 60 * 1000,
   retryBaseMs: 30 * 1000,
+  // Total time one version may spend in processing across ALL attempts, rate-limit requeues and crashes (from its first claim).
+  processingCapMs: 30 * 60 * 1000,
+  // Background document embedding (never used for questions, which must stay fast). Smaller batches than the API maximum,
+  // because the free tier throttles large bursts; the pacer below adapts further when a 429 happens.
+  embedBatchItems: 32,
+  embedBatchBytes: 80_000,
+  // Tries per batch (the SDK's own retries are switched off for this path, so these are the only HTTP retries).
+  embedBatchMaxTries: 6,
+  embedRetryBaseMs: 2000,
+  embedRetryMaxMs: 60_000,
+  // Minimum pause between batches; doubles (up to the max) after a 429 and shrinks again after successes.
+  embedMinGapMs: 2000,
+  embedMaxGapMs: 30_000,
+  // A wait longer than this is not slept inside the worker: progress is saved and the job is requeued instead.
+  embedInlineWaitMs: 20_000,
   // These grace periods must stay well above uploadTimeoutMs so files that are still arriving are never swept.
   ledgerGraceMs: 2 * 60 * 60 * 1000,
   tmpGraceMs: 2 * 60 * 60 * 1000,

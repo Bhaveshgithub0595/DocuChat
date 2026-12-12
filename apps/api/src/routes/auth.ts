@@ -5,6 +5,7 @@ import { z } from "zod";
 import { pool } from "../db/pool.js";
 import { COOKIE, requireAuth, signToken, type AuthedRequest } from "../middleware/auth.js";
 import { config } from "../config.js";
+import { csrfGuard } from "../middleware/csrf.js";
 
 const creds = z.object({
   email: z.string().email().max(254).transform((s) => s.toLowerCase()),
@@ -17,7 +18,7 @@ const limiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 50, standardHeaders
 const cookieOpts = {
   httpOnly: true,
   sameSite: "lax" as const,
-  secure: config.isProd,
+  secure: config.cookieSecure,
   maxAge: 7 * 24 * 3600 * 1000,
 };
 
@@ -25,7 +26,7 @@ const DUMMY_HASH = await argon2.hash("not-a-real-password");
 
 export const authRouter = Router();
 
-authRouter.post("/signup", limiter, async (req, res) => {
+authRouter.post("/signup", csrfGuard, limiter, async (req, res) => {
   const parsed = signupBody.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Valid email and password (min 8 chars) required" });
   const { email, password, name } = parsed.data;
@@ -42,7 +43,7 @@ authRouter.post("/signup", limiter, async (req, res) => {
   }
 });
 
-authRouter.post("/login", limiter, async (req, res) => {
+authRouter.post("/login", csrfGuard, limiter, async (req, res) => {
   const parsed = creds.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid credentials" });
   const { email, password } = parsed.data;
@@ -60,8 +61,8 @@ authRouter.post("/login", limiter, async (req, res) => {
   res.cookie(COOKIE, signToken(user.id, user.token_version), cookieOpts).json({ id: user.id, email: user.email, name: user.name });
 });
 
-authRouter.post("/logout", (_req, res) => {
-  res.clearCookie(COOKIE, { httpOnly: true, sameSite: "lax", secure: config.isProd }).status(204).end();
+authRouter.post("/logout", csrfGuard, (_req, res) => {
+  res.clearCookie(COOKIE, { httpOnly: true, sameSite: "lax", secure: config.cookieSecure }).status(204).end();
 });
 
 authRouter.get("/me", requireAuth, async (req, res) => {

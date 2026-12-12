@@ -11,6 +11,12 @@ Object.assign(config, {
   geminiTimeoutMs: 5000,
   geminiRetryInitialDelaySec: 0.05,
   geminiRetryMaxDelaySec: 0.2,
+  // Background embedding pacing/backoff, scaled down so tests run in milliseconds.
+  embedMinGapMs: 5,
+  embedMaxGapMs: 40,
+  embedRetryBaseMs: 20,
+  embedRetryMaxMs: 100,
+  embedInlineWaitMs: 400,
 });
 
 beforeEach(() => {

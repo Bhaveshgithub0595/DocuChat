@@ -2,20 +2,59 @@
 
 Upload private documents and ask questions about them. Answers come from the document with page references (RAG).
 
-Status: authentication and document upload/management are done (PDF, DOCX, TXT). document versioning, text extraction, Gemini embeddings, hybrid retrieval and cited conversational answers are done.
+Status: complete and verified locally. Authentication, private document upload and management (PDF, DOCX, TXT), versioning (only the latest ready version is searched), deletion with cleanup, text extraction and chunking, Gemini embeddings, hybrid retrieval, and conversational answers with validated citations are all implemented. Embedding is rate-limit tolerant (per-batch retries, adaptive pacing, saved progress that resumes after a requeue or crash). Everything starts with one Docker command (see Start). A 20-question evaluation against real Gemini and 40-, 100- and 250-page stress tests were run with synthetic documents (see Evaluation and Large-PDF test below).
 
 ## Requirements
-Node 20+, Docker Desktop.
+Docker Desktop (Compose v2) for the one-command start. Node 20+ only for development without Docker.
 
-## Start
+## Start (one command, everything in Docker)
+
+1. Create a file named `.env` **in the repository root** (next to `docker-compose.yml`; it is git-ignored and never copied into an image):
+   ```
+   JWT_SECRET=<a long random string, 32+ characters>
+   GEMINI_API_KEY=<your key from Google AI Studio>
+   ```
+   Generate a secret with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. `JWT_SECRET` is **required**: without it the `migrate` step stops with "JWT_SECRET must be set in production" and nothing else starts. Without `GEMINI_API_KEY` the app runs, but uploaded documents fail with "AI is not configured" and chat cannot answer. Optional: `GEMINI_CHAT_MODEL`, `GEMINI_EMBEDDING_MODEL`, `WEB_ORIGIN`, `COOKIE_SECURE` (see below).
+2. Start:
+   ```
+   docker compose --profile app up --build
+   ```
+   (add `-d` to run in the background). The first build takes a few minutes.
+3. Open **http://localhost:3000**, sign up, accept the notice, upload a small dummy document and ask questions.
+
+Stop with `Ctrl+C` (or `docker compose --profile app down` if detached). Your data stays in named volumes and is there on the next start; `docker compose down -v` is the only thing that deletes it.
+
+### Services
+
+| Service | Role | Port (localhost only) |
+|---|---|---|
+| `postgres` | PostgreSQL 16 + pgvector; volume `pgdata`; health check `pg_isready` | 5432 |
+| `migrate` | one-shot: applies the SQL migrations (safe to repeat), then exits | - |
+| `api` | Express API; volume `uploads`; health check `GET /health`; starts after `migrate` succeeded | 4000 |
+| `worker` | processes uploads (extract, chunk, embed), cleanup; same `uploads` volume; starts after `migrate` succeeded | - |
+| `web` | Next.js (standalone build); starts when the API is healthy | 3000 |
+
+Order: `postgres` (healthy) → `migrate` (exit 0) → `api` + `worker` → `web`. The worker has no HTTP endpoint, so it has no health check; it restarts automatically if it exits.
+
+**One origin.** The browser only talks to `http://localhost:3000`. The web image is built with `NEXT_PUBLIC_API_URL=/api`, and Next.js rewrites `/api/*` to `http://api:4000/*` inside the Compose network. So the SameSite=Lax login cookie and the API's origin check (`WEB_ORIGIN`) keep working unchanged. Port 4000 is also published on localhost for direct API access (curl, tests).
+- **Reverse proxy:** exactly one proxy (Next.js) sits in front of the API, so Compose sets `TRUST_PROXY=1`; the per-IP login/signup rate limit then uses the real client address. It is 0 (off) everywhere else.
+- **Cookies:** the containers run with `NODE_ENV=production`, where the login cookie is `Secure` by default, which plain-http `localhost` cannot use in every browser. Compose therefore sets `COOKIE_SECURE=false`. If you serve DocuChat over HTTPS, set `COOKIE_SECURE=true` (and `WEB_ORIGIN` to your https origin; both are runtime variables, no rebuild needed).
+- **Changing the port or host:** `WEB_ORIGIN` must equal the address in the browser's address bar. The web image does not need rebuilding for that.
+- **Redis:** not used by anything in this project (no queue or cache code; jobs are queued in Postgres), so it was removed from Compose.
+- **API runtime:** the Docker `api`, `worker` and `migrate` services run the TypeScript source directly with `tsx` (`npx tsx src/...`); the image does not run compiled files from `dist`. `npm run build` (tsc) is only a type-check/compile step and its output is not used by Docker.
+
+Data: `pgdata` (database) and `uploads` (uploaded files) are named Docker volumes; back them up together (see Backup/restore below). The host `npm run dev:*` setup uses `apps/api/uploads` instead, a separate file store.
+
+## Development start (hot reload, host Node)
 ```
-docker compose up -d      # Postgres (pgvector) + Redis, local-only ports
+docker compose up -d      # only Postgres (pgvector), local-only port; the app services need --profile app
 npm install
 npm run migrate           # creates database tables
 npm run dev:api           # http://localhost:4000
 npm run dev:worker        # background worker: processes uploads, deletes files (second terminal)
 npm run dev:web           # http://localhost:3000  (third terminal)
 ```
+Do not run this and the Docker `app` profile at the same time (same ports 3000/4000/5432).
 
 ## Configuration (environment variables)
 Defaults work for local development. Put overrides in `apps/api/.env` (git-ignored, never commit it).
@@ -26,6 +65,8 @@ Defaults work for local development. Put overrides in `apps/api/.env` (git-ignor
 | `DATABASE_URL` | `postgres://cwyd:cwyd@localhost:5432/cwyd` | matches docker-compose |
 | `JWT_SECRET` | dev-only value | **Required in production**; use a long random string |
 | `WEB_ORIGIN` | `http://localhost:3000` | allowed browser origin (CORS); also checked on uploads/deletes (CSRF) |
+| `TRUST_PROXY` | 0 | number of reverse proxies in front of the API (Compose sets 1) |
+| `COOKIE_SECURE` | true in production, else false | `Secure` flag of the login cookie; Compose sets false for plain-http localhost |
 | `UPLOAD_DIR` | `apps/api/uploads` | where uploaded files are stored (git-ignored) |
 | `MAX_FILE_BYTES` | 50 MB | largest single file |
 | `MAX_USER_DOCS` / `MAX_USER_BYTES` | 50 / 500 MB | per-user quota |
@@ -48,15 +89,16 @@ GEMINI_EMBEDDING_MODEL=gemini-embedding-2
 
 > **Privacy: Google Gemini free tier.** Document text (chunks) and, in the chat milestone, your questions and the retrieved excerpts are sent to Google's Gemini API. On Google's **free tier**, Google's terms allow submitted content to be used to improve its products, and this is **not** the same data treatment as the paid tier. Use only synthetic, public or dummy documents while the free tier is configured; do not upload personal, confidential or sensitive files. The chat UI shows this notice and the server records each user's acceptance before the first AI interaction; nothing is sent to Google before that. Check Google's current terms before relying on this description.
 >
-> **Free-tier limits:** the free tier has low, changing requests-per-minute/day and token limits, which Google applies per project and does not guarantee. Large documents need many embedding requests and may be slowed or fail with "rate limiting" (the worker retries with backoff, up to 3 attempts). See your limits in Google AI Studio.
+> **Free-tier limits:** the free tier has low, changing requests-per-minute/day and token limits, which Google applies per project and does not guarantee. Large documents need many embedding requests and may be slowed or fail with "rate limiting" (the worker retries each batch with backoff, saves finished batches and resumes; at most 3 job attempts and a 30-minute cap). See your limits in Google AI Studio.
 
-The web app reads `NEXT_PUBLIC_API_URL` (default `http://localhost:4000`).
+The web app reads `NEXT_PUBLIC_API_URL` at build time (default `http://localhost:4000` for `npm run dev:web`; the Docker image uses `/api`, see Services).
 
 ## Authentication
 Authentication currently uses **email and password** only (there is no Google or other third-party sign-in).
 - Passwords are hashed with argon2; sessions are JWTs in an HttpOnly, SameSite=Lax cookie (7 days).
 - Each user has a `token_version`; increasing it signs out all of that user's existing sessions.
 - Signup takes an optional full name; email and password are required (min 8 characters).
+- **CSRF:** `POST /auth/signup`, `/auth/login` and `/auth/logout` (like all other state-changing routes) require the exact `WEB_ORIGIN` as `Origin` (or `Referer`) and the header `X-Requested-With: docuchat`; otherwise `403 csrf`. The web client sends both on every non-GET request, so a cross-site page cannot force a login or logout.
 
 ## Documents (upload and management)
 - Supported: **PDF, DOCX, TXT**, up to 50 MB each; 50 documents / 500 MB per user. Everything is private to the logged-in user (other users get 404).
@@ -84,7 +126,8 @@ Authentication currently uses **email and password** only (there is no Google or
 - **Request format:** one `batchEmbedContents` call (via the official `@google/genai` SDK) per batch of at most 96 chunks / 200 KB. Each chunk is its own `content` item with `outputDimensionality: 1536`, so every chunk gets its own vector (a plain list of strings would be merged into one embedding). The API key is sent as the `x-goog-api-key` header. The 96-item cap stays below Gemini's documented 100-requests-per-batch limit.
 - **1536 dimensions:** `gemini-embedding-2` natively produces 3072 dimensions and supports shorter outputs (Google recommends 768, 1536 or 3072; it re-normalises shorter outputs). The existing `chunks.embedding vector(1536)` column and HNSW cosine index are unchanged, so no migration is needed.
 - **Text convention (important for retrieval):** `gemini-embedding-2` has no task-type parameter, so the task is written into the text. Chunks are embedded as `title: none | text: <chunk>`; user questions must be embedded as `task: question answering | query: <question>`. Both helpers live in `apps/api/src/ai/embed.ts` (`documentEmbeddingText`, `queryEmbeddingText`; `embedTexts(..., { kind: "query" })`). The prefix is added only to the request; stored chunk text is never modified. The retrieval milestone must use the query helper, and changing either format means re-embedding everything.
-- **Retries:** the SDK retries 408/429/5xx and network errors with backoff, at most 3 attempts per request (set deliberately in `ai/client.ts`; the app adds no second retry layer inside a call). If that fails, the worker's normal job retry applies (3 attempts, backoff). Permanent errors (bad key, permission, unknown model, bad request, wrong dimensions) fail the version with a safe message and are not retried. Provider messages are never shown or logged. Embedding stops at the job deadline (lease minus 20 s).
+- **Retries (document embedding, worker only; migration `010`):** large documents are embedded in small batches (32 chunks / 80 KB) with an adaptive gap between batches (2 s, doubling to 30 s after a 429, shrinking after successes). The SDK's own retries are switched off for this path so retries never multiply; the app retries each batch itself: up to 6 tries for a rate limit and 3 for 5xx/timeouts, with exponential backoff (2 s doubling, capped at 60 s), 50–100% jitter, and the server's requested delay (`retryDelay` in the Gemini error body, or a `Retry-After` header if present) as a hard **minimum**. A wait longer than 20 s is not slept inside the worker: progress is saved and the job is requeued (`next_attempt_at`), without using one of its 3 job attempts. Every finished batch is written to the `embedding_stage` table (`version_id`, `chunk_index`, SHA-256 of the exact embedding input, model, dimensions, vector) in one short transaction that also checks the lease token and status and extends the lease (heartbeat), so a stale worker can write nothing. A retry, requeue or crash after a lease expiry reuses staged vectors only when chunk index, input hash, model and dimensions all match, and sends only the missing chunks. Staged rows are not searchable (retrieval reads `chunks` only); chunks, markers and the activation are still stored in **one transaction** at the end, which also deletes the staged rows. Permanent failure, attempts used up, the cap, and document/user deletion also remove them. All attempts and requeues of one version share a **30-minute processing cap** counted from its first claim; beyond it the version fails with a clear message. The previous active version stays active and searchable throughout. Question embeddings (search/chat) keep the SDK retries and are not paced. Permanent errors (bad key, permission, unknown model, bad request, wrong dimensions) fail the version with a safe message and are not retried. Provider messages are never shown or logged.
+  - Known limits: the pacer is per worker process; question embeddings share the project quota, so a question asked while a big file is being indexed can get a "busy" answer; very large files take minutes on the free tier; the real quota is unpublished, so the batch size and gaps are conservative guesses to tune from the stress report.
 - Zero-chunk documents (scanned PDFs) make no Gemini request and get both markers.
 - **Existing documents:** run `npm run backfill:chunks` then `npm run backfill:embeddings` (both safe to repeat). **Vectors made by OpenAI are not compatible with Gemini vectors.** If any documents were embedded with OpenAI, run `npm run backfill:embeddings -- --reembed` from `apps/api` (`cd apps/api`) once to replace the vectors of all active versions (one transaction per version; text, status and activation are untouched; repeating it is harmless). Non-active (superseded) versions are not re-embedded and are never used for retrieval. The local development database had no OpenAI-embedded documents (the OpenAI step was only tested against a fake), so nothing needs re-embedding there; the real-key check was never run against OpenAI.
 - Limits: a retried job re-embeds all chunks (vectors are not cached between attempts); a very large document must embed within one 5-minute lease and within free-tier quotas or it is retried and eventually fails; no Excel or OCR; there is no per-vector model marker, so `--reembed` re-embeds everything.
@@ -125,15 +168,26 @@ Authentication currently uses **email and password** only (there is no Google or
 
 **Privacy and consent:** unchanged and reused: the same persisted per-user consent (`ai_consent_at/version`, migration `008`) is enforced on the server before every chat request; an outdated disclosure version asks again (the UI shows the notice again). Questions, recent conversation text and the relevant excerpts go to Google Gemini; on the free tier Google may use them to improve its products, so use dummy or public documents only.
 
+**Provider check:** the fake Gemini used by `npm test` cannot know whether a model name exists, so run `npm run smoke:ai` (real Gemini, 4 requests, only a built-in synthetic passage, no database) after changing the key or models. It checks embedding size, retrieval-style similarity, a validated citation and a refusal, and exits non-zero with a safe message on failure. The API and worker also log the chat/embedding model names and whether a key is set (never the key) at startup.
+
+**Evaluation (real Gemini, synthetic documents):** `npm run eval` (stop the dev API and worker first) generates a synthetic multi-page PDF with tables, a TXT, a DOCX with a table and a prompt-injection sentence, and a two-version DOCX; uploads them as a fresh user through the real API and worker; asks 20 questions (exact facts, table values, multi-passage, conflicts, no-answer, unrelated, injection, latest-version-only, document filter); and grades the answer text, the outcome and the citations (document, page, version). It uses about 20 chat and 20 query-embedding requests, is not part of `npm test`, deletes its user afterwards, and writes `apps/api/eval/results/latest.md` (the generated documents are in `apps/api/eval/fixtures/`). Fixtures are tiny, so this checks correctness and refusals, not retrieval at scale.
+
+**Large-PDF test (real Gemini, synthetic data):** `npm run eval:stress` generates a 40-page PDF of near-identical site reviews with buried unique facts, uploads it through the real API and worker, and reports processing time, chunk and embedding counts, every Gemini HTTP call (status, latency, retries, 429s) and whether the right pages appear in the top 6 results. It stops sending once a request budget is used (`STRESS_BUDGET`, default 10; `STRESS_PAGES` sets the size) and deletes everything it created. Results (synthetic data, real Gemini free tier, three needle facts per file; full details in `apps/api/eval/results/stress.md`):
+
+| Run | Outcome |
+|---|---|
+| 40 pages | 40 chunks, one 107 KB embedding request, 4 requests in total, no 429s, all 3 needle facts at rank 1 of 6. |
+| 100 pages, first run (before the reliability fix) | Failed the first attempt: the second batch got 429 three times in a row, and the job retry 30 s later re-embedded from scratch. Ready on attempt 2 after 51.6 s. This exposed the defect that led to the embedding-reliability work. |
+| 100 pages, after the fix | Ready on attempt 1 in 14.7 s, 100 chunks and embeddings, 7 of 15 requests used, no 429s, all 3 needle facts at rank 1 of 6. |
+| 250 pages | Ready on attempt 1 in 153 s, 250 chunks and embeddings (about 161k tokens, 9 batches), 15 of 30 requests used, **3 real 429s** recovered with 2 requeues, no successful batch re-sent, all 3 needle facts (pages 37, 126, 238) at rank 1 of 6. |
+
+Limits: 500 pages (the configured maximum) was not tested; the fixtures are plain-text pages, so tables in PDFs were not part of the stress runs; the free-tier limit is unpublished and varies.
+
 **Manual test:** `docker compose up -d`, `npm run migrate`, start API, worker and web; set `GEMINI_API_KEY`. Sign up, accept the notice, upload a small dummy document (and wait for Completed), then in **Chat**: ask something the document states (expect a short answer with `[1]` markers; open **Sources** and **Open document**: a PDF opens at the cited page, a TXT shows no page); ask something it does not state and something unrelated (expect a refusal, no sources); ask a follow-up ("what about refunds for that?"); reload the page and open the conversation from the list; delete it (confirmation dialog); upload a new version and ask again (answers use the new version); delete the document and check its answers disappear; sign in as another user and check none of it is visible. Use the **Chat** button on a document row to open the chat on one document (`/chat?doc=<id>`).
 
 **Known limitations:** a follow-up question is retrieved using only its own text (no query rewriting), so very short follow-ups can retrieve poorly; validation proves the cited passage exists, the id is valid and a shown quote is verbatim, not that the passage truly entails the claim, so important answers should be checked against the source; answers cover at most 6 passages, so questions that need a whole document ("summarise everything") see only the best-matching parts; tables and charts are plain text; no streaming; no editing or regenerating messages and no consent withdrawal; the free tier has low rate limits and may use your content (see Privacy); superseded-version excerpts stay in history; a link to a superseded version works only while that version's file is kept (latest 5 versions); no Excel or OCR.
-### Optional: API + worker in Docker
-```
-set JWT_SECRET to a long random string, then:
-docker compose --profile app up -d --build
-```
-Both containers share the `uploads` volume. Use either these or the host `dev:api`/`dev:worker` (they have separate file stores), not both.
+### Docker notes
+The one-command start is described at the top (Start). `api` and `worker` share the `uploads` volume (the `migrate` service does not mount it). Use either the Docker stack or the host `dev:api`/`dev:worker` (they have separate file stores), not both. the Docker stack or the host `dev:api`/`dev:worker` (they have separate file stores), not both.
 **Backup/restore:** back up the Postgres volume `pgdata` and the file store together (`apps/api/uploads` on the host, or volume `uploads` in Docker), e.g. `docker run --rm -v chat-with-your-documents_uploads:/d -v %cd%:/b alpine tar czf /b/uploads.tgz -C /d .`. Restore the same way with `tar xzf`.
 Known limit: the per-user concurrent-upload counter is in memory, so it assumes a single API process.
 

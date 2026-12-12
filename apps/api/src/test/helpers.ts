@@ -31,7 +31,7 @@ const created: string[] = [];
 export async function newUser() {
   const email = `doc${Date.now()}${Math.random().toString(36).slice(2, 8)}@example.com`;
   const agent = request.agent(app);
-  const res = await agent.post("/auth/signup").send({ email, password: "password123" }).expect(201);
+  const res = await agent.post("/auth/signup").set("Origin", ORIGIN()).set("X-Requested-With", "docuchat").send({ email, password: "password123" }).expect(201);
   created.push(email);
   return { agent, id: res.body.id as string, email };
 }

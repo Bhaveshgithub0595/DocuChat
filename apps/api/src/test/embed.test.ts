@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { config } from "../config.js";
 import { pool } from "../db/pool.js";
-import { AiNotConfiguredError, AiTemporaryError, requireAiConfig } from "../ai/client.js";
+import { AiNotConfiguredError, AiTemporaryError, aiConfigLogLine, describeAiConfig, requireAiConfig } from "../ai/client.js";
 import { EMBEDDING_DIMENSIONS, MAX_BATCH_BYTES, MAX_BATCH_ITEMS, documentEmbeddingText, embedChunks, embedTexts, planBatches, queryEmbeddingText } from "../ai/embed.js";
 import { PermanentError } from "../documents/extract.js";
 import { backfillEmbeddings } from "../worker/backfill.js";
@@ -65,6 +65,18 @@ describe("configuration", () => {
     expect(() => requireAiConfig()).toThrow(/GEMINI_BASE_URL/);
     Object.assign(config, original, { geminiTimeoutMs: -5 });
     expect(() => requireAiConfig()).toThrow(/GEMINI_TIMEOUT_MS/);
+  });
+
+  it("summarises the AI configuration for startup logs without the key", () => {
+    config.geminiApiKey = "secret-key-value-123";
+    config.geminiChatModel = "gemini-3.5-flash-lite";
+    const line = aiConfigLogLine();
+    expect(line).toContain("gemini-3.5-flash-lite");
+    expect(line).toContain("configured");
+    expect(JSON.stringify(describeAiConfig())).not.toContain("secret-key-value-123");
+    expect(line).not.toContain("secret-key-value-123");
+    config.geminiApiKey = "";
+    expect(aiConfigLogLine()).toContain("NOT configured");
   });
 
   it("reads model names and timeout from the environment and has the agreed defaults", async () => {
@@ -387,7 +399,7 @@ describe("worker integration", () => {
     const v1 = await ver(id, 1);
     const before = await rowsOf(v1.id);
 
-    fakeGemini.next(reply(503, "UNAVAILABLE"));
+    fakeGemini.next(reply(503, "UNAVAILABLE"), 3); // all 3 tries of the batch fail, so the job is retried later
     await uploadVersion(u, id, "second version text", "r.txt").expect(201);
     await processAvailableJobs({ userId: u.id });
     let v2 = await ver(id, 2);
@@ -412,7 +424,7 @@ describe("worker integration", () => {
     const id = await processed(u, "first version text", "r.txt");
     await uploadVersion(u, id, "second version text", "r.txt").expect(201);
     for (let i = 0; i < config.maxJobAttempts; i++) {
-      fakeGemini.next(reply(503, "UNAVAILABLE"));
+      fakeGemini.next(reply(503, "UNAVAILABLE"), 3);
       await pool.query("UPDATE document_versions SET next_attempt_at = now() WHERE document_id=$1 AND n=2", [id]);
       await processAvailableJobs({ userId: u.id });
     }

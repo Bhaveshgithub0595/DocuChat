@@ -31,13 +31,29 @@ export function requireAiConfig(opts: { model: "embedding" | "chat" } = { model:
   return { apiKey: key, model };
 }
 
+/** Safe summary for startup logs and the smoke check: model names and whether a key exists. Never the key itself. */
+export function describeAiConfig() {
+  return {
+    chatModel: config.geminiChatModel,
+    embeddingModel: config.geminiEmbeddingModel,
+    keyConfigured: !!config.geminiApiKey?.trim(),
+    timeoutMs: config.geminiTimeoutMs,
+  };
+}
+
+/** One line for startup logs. Model names only: a retired or misspelled model is then visible at once. */
+export function aiConfigLogLine() {
+  const c = describeAiConfig();
+  return `AI: chat model ${c.chatModel}, embedding model ${c.embeddingModel}, API key ${c.keyConfigured ? "configured" : "NOT configured"}`;
+}
+
 /**
  * The only place that creates a Gemini client (official @google/genai SDK).
  * Retries are configured deliberately and only here: the SDK retries transient statuses (408, 429, 5xx) and network
  * failures with exponential backoff, at most `geminiMaxAttempts` requests in total. The application adds no second retry
  * layer inside a call; the worker's own job retry (with a longer backoff) is the only other layer.
  */
-export function geminiClient() {
+export function geminiClient(opts: { attempts?: number } = {}) {
   const { apiKey } = requireAiConfig();
   return new GoogleGenAI({
     apiKey,
@@ -45,7 +61,8 @@ export function geminiClient() {
       ...(config.geminiBaseUrl ? { baseUrl: config.geminiBaseUrl } : {}),
       timeout: config.geminiTimeoutMs,
       retryOptions: {
-        attempts: config.geminiMaxAttempts,
+        // Background embedding passes 1 and does its own per-batch retries, so retries never multiply.
+        attempts: opts.attempts ?? config.geminiMaxAttempts,
         initialDelay: config.geminiRetryInitialDelaySec,
         maxDelay: config.geminiRetryMaxDelaySec,
         httpStatusCodes: [408, 429, 500, 502, 503, 504],
@@ -67,6 +84,34 @@ export function toSafeAiError(e: unknown): Error {
     `[ai] provider call failed: status=${typeof status === "number" ? status : "none"} cause=${String((e as any)?.name ?? "unknown").slice(0, 60)} -> ${safe.constructor.name}: ${safe.message}`,
   );
   return safe;
+}
+
+/**
+ * How long the provider asked us to wait (milliseconds), or undefined. Gemini states it in the error body as
+ * error.details[].retryDelay ("23s" or "1.5s"); a Retry-After header, when the SDK exposes one, is read as well
+ * (seconds). Only these numbers are read: the provider's message text is never used or logged.
+ */
+export function providerRetryDelayMs(e: unknown): number | undefined {
+  const found: number[] = [];
+  const headers = (e as any)?.headers ?? (e as any)?.response?.headers;
+  const h = typeof headers?.get === "function" ? headers.get("retry-after") : headers?.["retry-after"];
+  if (typeof h === "string" && /^\d+(\.\d+)?$/.test(h.trim())) found.push(parseFloat(h) * 1000);
+  const msg = (e as any)?.message;
+  if (typeof msg === "string" && msg.startsWith("{")) {
+    try {
+      const details = JSON.parse(msg)?.error?.details;
+      if (Array.isArray(details)) {
+        for (const d of details) {
+          const m = typeof d?.retryDelay === "string" ? /^(\d+(?:\.\d+)?)s$/.exec(d.retryDelay) : null;
+          if (m) found.push(parseFloat(m[1]) * 1000);
+        }
+      }
+    } catch {
+      /* not JSON: no hint */
+    }
+  }
+  if (found.length === 0) return undefined;
+  return Math.min(Math.ceil(Math.max(...found)), 10 * 60 * 1000);
 }
 
 function classifyProviderError(e: unknown): Error {

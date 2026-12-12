@@ -77,6 +77,26 @@ describe("answer generation", () => {
     expect(JSON.stringify(res.body)).not.toContain("test-key-not-real");
   });
 
+  it("sends the structured-output request shape Gemini documents, to the configured model", async () => {
+    const u = await consenting();
+    const id = await processed(u, REFUND, "policy.txt");
+    model({ outcome: "answered", answer: "Refunds are paid within 14 days [S1].", citations: [{ id: "S1", quote: "paid within 14 days" }] });
+    await chat(u, msg({ documentId: id })).expect(200);
+    const { req } = promptOf();
+    expect(req.path).toContain(`models/${config.geminiChatModel}:generateContent`);
+    expect(Object.keys(req.body).sort()).toEqual(["contents", "generationConfig", "systemInstruction"]);
+    expect(req.body.contents).toHaveLength(1);
+    expect(req.body.contents[0]).toMatchObject({ role: "user", parts: [{ text: expect.any(String) }] });
+    const g = req.body.generationConfig;
+    expect(g).toMatchObject({ temperature: 0, responseMimeType: "application/json" });
+    expect(g.maxOutputTokens).toBeGreaterThan(0);
+    expect(g.responseSchema.type).toBe("OBJECT");
+    expect(g.responseSchema.required).toEqual(["outcome", "answer", "citations"]);
+    expect(g.responseSchema.properties.outcome.enum).toEqual(["answered", "insufficient_evidence", "unrelated"]);
+    expect(g.responseSchema.properties.citations.items.required).toEqual(["id", "quote"]);
+    expect(req.body.tools).toBeUndefined();
+  });
+
   it("sends only the retrieved passages of the selected document, with the instructions in the system prompt", async () => {
     const u = await consenting();
     const a = await processed(u, "Refunds are paid within 14 days.", "a.txt");

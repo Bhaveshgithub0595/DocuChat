@@ -10,6 +10,9 @@
     "migrate": "tsx src/db/migrate.ts",
     "backfill:chunks": "tsx src/backfill.ts",
     "backfill:embeddings": "tsx src/backfill-embeddings.ts",
+    "smoke:ai": "tsx src/smoke-ai.ts",
+    "eval": "tsx src/eval/run-eval.ts",
+    "eval:stress": "tsx src/eval/run-stress.ts",
     "test": "vitest run"
   },
   "dependencies": {
