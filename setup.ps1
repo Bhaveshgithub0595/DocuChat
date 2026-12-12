@@ -92,14 +92,6 @@ if (-not $key) {
 
 Set-Content -Path $envFile -Value $lines -Encoding ascii
 
-if (-not ($lines | Where-Object { $_ -match '^\s*SHARED_DATABASE_URL\s*=' })) {
-  Write-Host 'Optional: paste a shared Postgres URL (e.g. Neon, with pgvector) so every machine uses one central database.'
-  $secureUrl = Read-Host 'Shared database URL (Enter alone = local database on this machine)' -AsSecureString
-  $dburl = ([System.Net.NetworkCredential]::new('', $secureUrl).Password -replace '[^\x21-\x7e]', '')
-  Add-Content -Path $envFile -Value "SHARED_DATABASE_URL=$dburl" -Encoding ascii
-  if ($dburl) { Write-Host 'Shared database saved.' } else { Write-Host 'Using the local database.' }
-}
-
 Write-Host 'Starting DocuChat (the first build takes a few minutes). Open http://localhost:3000 when it is ready. Ctrl+C stops it.'
 $env:COMPOSE_MENU = 'false'
 Remove-Item Env:GEMINI_API_KEY, Env:JWT_SECRET -ErrorAction SilentlyContinue
