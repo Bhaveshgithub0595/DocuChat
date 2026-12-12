@@ -159,6 +159,8 @@ fi
 echo "Starting DocuChat (the first build takes a few minutes). The browser opens at http://localhost:3000 when it is ready. Ctrl+C stops it."
 
 export COMPOSE_MENU=false
+# An uncommon host port, so a Postgres already running on this machine (5432) cannot block the start.
+export POSTGRES_PORT=55432
 # A key or secret already exported in the shell would override .env in Compose; .env is the source of truth here.
 unset GEMINI_API_KEY JWT_SECRET
 # An older run would still answer on port 3000 during the build and open the browser too early.
@@ -168,13 +170,13 @@ $DOCKER compose --profile app down >/dev/null 2>&1 || true
   while [ "$i" -lt 120 ]; do
     if curl -fsS -o /dev/null http://localhost:3000/login 2>/dev/null; then
       case "$OS" in
-        MINGW*|MSYS*|CYGWIN*) cmd.exe //c start "" http://localhost:3000 >/dev/null 2>&1 || powershell.exe -NoProfile -Command "Start-Process 'http://localhost:3000'" >/dev/null 2>&1 ;;
-        Darwin) open http://localhost:3000 ;;
+        MINGW*|MSYS*|CYGWIN*) cmd.exe //c start "" http://localhost:3000/login >/dev/null 2>&1 || powershell.exe -NoProfile -Command "Start-Process 'http://localhost:3000/login'" >/dev/null 2>&1 ;;
+        Darwin) open http://localhost:3000/login ;;
         *)
           if grep -qi microsoft /proc/version 2>/dev/null; then
-            cmd.exe /c start "" http://localhost:3000 >/dev/null 2>&1 || true
+            cmd.exe /c start "" http://localhost:3000/login >/dev/null 2>&1 || true
           elif command -v xdg-open >/dev/null 2>&1; then
-            xdg-open http://localhost:3000 >/dev/null 2>&1 || true
+            xdg-open http://localhost:3000/login >/dev/null 2>&1 || true
           fi
           ;;
       esac
@@ -184,4 +186,7 @@ $DOCKER compose --profile app down >/dev/null 2>&1 || true
   done
 ) &
 
+# Stop everything when this terminal closes or Ctrl+C is pressed, so localhost does not keep running.
+stop_stack() { trap - EXIT HUP INT TERM; echo; echo "Stopping DocuChat..."; $DOCKER compose --profile app down >/dev/null 2>&1 || true; exit 0; }
+trap stop_stack EXIT HUP INT TERM
 $DOCKER compose --profile app up --build --force-recreate

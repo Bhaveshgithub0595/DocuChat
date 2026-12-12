@@ -94,13 +94,21 @@ Set-Content -Path $envFile -Value $lines -Encoding ascii
 
 Write-Host 'Starting DocuChat (the first build takes a few minutes). Open http://localhost:3000 when it is ready. Ctrl+C stops it.'
 $env:COMPOSE_MENU = 'false'
+# An uncommon host port, so a Postgres already running on this machine (5432) cannot block the start.
+$env:POSTGRES_PORT = '55432'
 Remove-Item Env:GEMINI_API_KEY, Env:JWT_SECRET -ErrorAction SilentlyContinue
 # An older run would still answer on port 3000 during the build and open the browser too early.
 docker compose --profile app down 2>&1 | Out-Null
 Start-Job -ScriptBlock {
   for ($i = 0; $i -lt 120; $i++) {
-    try { Invoke-WebRequest -Uri 'http://localhost:3000/login' -UseBasicParsing -TimeoutSec 3 | Out-Null; Start-Process 'cmd.exe' -ArgumentList '/c start "" http://localhost:3000' -WindowStyle Hidden; break } catch { Start-Sleep -Seconds 5 }
+    try { Invoke-WebRequest -Uri 'http://localhost:3000/login' -UseBasicParsing -TimeoutSec 3 | Out-Null; Start-Process 'cmd.exe' -ArgumentList '/c start "" http://localhost:3000/login' -WindowStyle Hidden; break } catch { Start-Sleep -Seconds 5 }
   }
 } | Out-Null
 
-docker compose --profile app up --build --force-recreate
+try {
+  docker compose --profile app up --build --force-recreate
+} finally {
+  # Stop everything when Ctrl+C is pressed or the script ends, so localhost does not keep running.
+  Write-Host 'Stopping DocuChat...'
+  docker compose --profile app down 2>&1 | Out-Null
+}
