@@ -101,8 +101,8 @@ Set-Content -Path $envFile -Value $lines -Encoding ascii
 
 Write-Host 'Starting DocuChat (the first build takes a few minutes). Open http://localhost:3000 when it is ready. Ctrl+C stops it.'
 $env:COMPOSE_MENU = 'false'
-# An uncommon host port, so a Postgres already running on this machine (5432) cannot block the start.
-$env:POSTGRES_PORT = '55432'
+# Let Docker pick any free host port for Postgres (only the containers need it), so a busy or Windows-reserved port cannot block the start.
+$env:POSTGRES_PUBLISH = ':5432'
 Remove-Item Env:GEMINI_API_KEY, Env:JWT_SECRET -ErrorAction SilentlyContinue
 # An older run would still answer on port 3000 during the build and open the browser too early.
 try { docker compose --profile app down 2>&1 | Out-Null } catch { }
