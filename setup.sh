@@ -1,6 +1,7 @@
 #!/usr/bin/env sh
-# One-command setup for macOS/Linux: ./setup.sh
-# Creates .env with a generated JWT_SECRET, asks for your Gemini key (hidden input), then starts everything.
+# One-command setup for macOS/Linux: sh setup.sh
+# Installs/starts Docker if needed, creates .env with a generated JWT_SECRET, asks for your Gemini key
+# (hidden input), then starts everything.
 set -eu
 cd "$(dirname "$0")"
 
@@ -14,38 +15,65 @@ wait_for_docker() {
   done
 }
 
-if ! command -v docker >/dev/null 2>&1; then
-  echo "Docker is not installed. Installing it now (may ask for your password)..."
-  case "$(uname -s)" in
-    Darwin)
-      if ! command -v brew >/dev/null 2>&1; then
-        echo "Homebrew is needed to install Docker automatically. Install Docker Desktop manually: https://www.docker.com/products/docker-desktop" >&2
-        exit 1
-      fi
-      brew install --cask docker
-      open -a Docker
-      ;;
-    Linux)
-      curl -fsSL https://get.docker.com | sudo sh
-      sudo systemctl enable --now docker 2>/dev/null || sudo service docker start 2>/dev/null || true
-      ;;
-    *) echo "Unsupported OS. Install Docker manually: https://docs.docker.com/get-docker/" >&2; exit 1 ;;
-  esac
+# macOS without admin rights cannot install Docker Desktop, so fall back to Colima (user-space Docker runtime).
+install_colima() {
+  echo "Installing Docker through Colima (no admin rights needed)..."
+  brew install colima docker docker-compose
+  mkdir -p "$HOME/.docker/cli-plugins"
+  ln -sf "$(brew --prefix)/opt/docker-compose/bin/docker-compose" "$HOME/.docker/cli-plugins/docker-compose"
+}
+start_colima() {
+  echo "Starting Colima (the first start downloads a VM image and takes a few minutes)..."
+  colima start --cpu 2 --memory 4 || return 1
+}
+
+OS=$(uname -s)
+
+if [ "$OS" = "Darwin" ]; then
+  if ! docker info >/dev/null 2>&1; then
+    if [ -d /Applications/Docker.app ]; then
+      echo "Starting Docker Desktop (the first start can take a minute; accept any prompts it shows)..."
+      open -a Docker || true
+    elif command -v colima >/dev/null 2>&1; then
+      start_colima || true
+    elif ! command -v brew >/dev/null 2>&1; then
+      echo "Homebrew is needed to install Docker automatically. Install it from https://brew.sh, or install Docker Desktop: https://www.docker.com/products/docker-desktop" >&2
+      exit 1
+    elif id -Gn | tr ' ' '\n' | grep -qx admin; then
+      echo "Installing Docker Desktop (may ask for your password)..."
+      brew install --cask docker || install_colima
+      if [ -d /Applications/Docker.app ]; then open -a Docker || true; else start_colima || true; fi
+    else
+      install_colima
+      start_colima || true
+    fi
+  fi
+else
+  if ! command -v docker >/dev/null 2>&1; then
+    if [ "$OS" != "Linux" ]; then
+      echo "Unsupported OS. Install Docker manually: https://docs.docker.com/get-docker/" >&2
+      exit 1
+    fi
+    echo "Docker is not installed. Installing it now (may ask for your password)..."
+    curl -fsSL https://get.docker.com | sudo sh
+    sudo systemctl enable --now docker 2>/dev/null || sudo service docker start 2>/dev/null || true
+  fi
+  if ! docker info >/dev/null 2>&1; then
+    if docker info 2>&1 | grep -qi "permission denied"; then
+      DOCKER="sudo docker"
+    else
+      sudo systemctl start docker 2>/dev/null || sudo service docker start 2>/dev/null || true
+    fi
+  fi
 fi
 
-if ! docker info >/dev/null 2>&1; then
-  if [ "$(uname -s)" = "Darwin" ]; then
-    echo "Starting Docker Desktop (the first start can take a minute; accept any prompts it shows)..."
-    open -a Docker || true
-  elif docker info 2>&1 | grep -qi "permission denied"; then
-    DOCKER="sudo docker"
-  else
-    sudo systemctl start docker 2>/dev/null || sudo service docker start 2>/dev/null || true
-  fi
-  if ! wait_for_docker; then
-    echo "Docker did not become ready. Start it manually and run this again." >&2
-    exit 1
-  fi
+if ! wait_for_docker; then
+  echo "Docker did not become ready. Start it manually, wait until it is running, then run this again." >&2
+  exit 1
+fi
+if ! $DOCKER compose version >/dev/null 2>&1; then
+  echo "Docker Compose v2 is missing. Install it: https://docs.docker.com/compose/install/" >&2
+  exit 1
 fi
 
 touch .env
@@ -78,13 +106,14 @@ if [ -z "$key" ]; then
   fi
 fi
 
-echo "Starting DocuChat (the first build takes a few minutes). Open http://localhost:3000 when it is ready. Ctrl+C stops it."
+echo "Starting DocuChat (the first build takes a few minutes). The browser opens at http://localhost:3000 when it is ready. Ctrl+C stops it."
+
 export COMPOSE_MENU=false
 (
   i=0
   while [ "$i" -lt 120 ]; do
     if curl -fsS -o /dev/null http://localhost:3000/login 2>/dev/null; then
-      case "$(uname -s)" in
+      case "$OS" in
         MINGW*|MSYS*|CYGWIN*) cmd.exe //c start "" http://localhost:3000 >/dev/null 2>&1 || powershell.exe -NoProfile -Command "Start-Process 'http://localhost:3000'" >/dev/null 2>&1 ;;
         Darwin) open http://localhost:3000 ;;
         *)
