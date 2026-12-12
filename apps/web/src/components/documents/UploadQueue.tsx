@@ -11,16 +11,19 @@ export interface UploadEntry {
   percent: number;
   error: string | null;
   waiting?: boolean;
+  retryable?: boolean;
 }
 
 export function UploadQueue({
   items,
   onCancel,
   onDismiss,
+  onRetry,
 }: {
   items: UploadEntry[];
   onCancel: (key: string) => void;
   onDismiss: (key: string) => void;
+  onRetry: (key: string) => void;
 }) {
   if (items.length === 0) return null;
   return (
@@ -41,9 +44,16 @@ export function UploadQueue({
               <p role="alert" className="text-sm text-red-700">
                 {u.error}
               </p>
-              <Button size="sm" variant="ghost" onClick={() => onDismiss(u.key)}>
-                Dismiss
-              </Button>
+              <div className="flex shrink-0 gap-1">
+                {u.retryable && (
+                  <Button size="sm" variant="secondary" onClick={() => onRetry(u.key)}>
+                    Retry
+                  </Button>
+                )}
+                <Button size="sm" variant="ghost" onClick={() => onDismiss(u.key)}>
+                  Dismiss
+                </Button>
+              </div>
             </div>
           ) : (
             <div className="mt-3 flex items-center gap-3">

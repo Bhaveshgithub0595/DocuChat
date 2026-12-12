@@ -44,10 +44,12 @@ export function DocumentList({
   documents,
   onDelete,
   onNewVersion,
+  onRetry,
 }: {
   documents: DocumentItem[];
   onDelete: (doc: DocumentItem) => Promise<void>;
   onNewVersion: (doc: DocumentItem, file: File) => void;
+  onRetry: (doc: DocumentItem) => boolean;
 }) {
   const [pending, setPending] = useState<DocumentItem | null>(null);
   const [busy, setBusy] = useState(false);
@@ -79,8 +81,26 @@ export function DocumentList({
 
   const actions = (doc: DocumentItem) => {
     const inProgress = doc.status === "processing" || doc.pendingVersion?.status === "processing";
+    const failed = doc.status === "failed" || doc.pendingVersion?.status === "failed";
     return (
       <div className="flex flex-wrap items-center gap-2 [&>*]:whitespace-nowrap">
+        {failed && (
+          <Button
+            size="sm"
+            variant="primary"
+            aria-label={`Retry processing ${doc.name}`}
+            title="Upload the file again. If it is no longer in memory you will be asked to choose it."
+            onClick={() => {
+              if (!onRetry(doc)) {
+                versionTarget.current = doc;
+                fileInput.current?.click();
+              }
+            }}
+          >
+            <UploadIcon className="h-4 w-4" />
+            Retry
+          </Button>
+        )}
         <a
           href={`${API_URL}/documents/${doc.id}/file`}
           target="_blank"

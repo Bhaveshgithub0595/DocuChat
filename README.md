@@ -179,7 +179,7 @@ The web app reads `NEXT_PUBLIC_API_URL` at build time (default `http://localhost
 
 ## Authentication
 Authentication currently uses **email and password** only (there is no Google or other third-party sign-in).
-- Passwords are hashed with argon2; sessions are JWTs in an HttpOnly, SameSite=Lax cookie (7 days).
+- Passwords are hashed with argon2; sessions are JWTs in an HttpOnly, SameSite=Lax session cookie (no expiry date, so closing the browser signs you out; the token itself also expires after 7 days).
 - Each user has a `token_version`; increasing it signs out all of that user's existing sessions. **Logout increments it**, so the JWT is revoked server-side (a copied token stops working immediately), but because there is one counter per user, logging out on one device signs the user out on all devices. Per-device logout would need a sessions table and was left out of scope.
 - Signup takes an optional full name; email and password are required (min 8 characters).
 - **CSRF:** `POST /auth/signup`, `/auth/login` and `/auth/logout` (like all other state-changing routes) require the exact `WEB_ORIGIN` as `Origin` (or `Referer`) and the header `X-Requested-With: docuchat`; otherwise `403 csrf`. The web client sends both on every non-GET request, so a cross-site page cannot force a login or logout.

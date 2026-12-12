@@ -29,6 +29,9 @@ export default function DocumentsPage() {
   const waiting = useRef<{ key: string; file: File; documentId?: string }[]>([]);
   const active = useRef(0);
   const pumpRef = useRef<() => void>(() => {});
+  // Files stay in memory (this tab only) so a failed upload or a failed processing run can be retried with one click.
+  const entryFiles = useRef(new Map<string, { file: File; documentId?: string }>());
+  const sentFiles = useRef(new Map<string, File>());
 
   // The API allows a few uploads at once per user, so extra files wait their turn here.
   const pump = useCallback(() => {
@@ -39,13 +42,17 @@ export default function DocumentsPage() {
       handles.current.set(key, handle);
       patch(key, { waiting: false });
       handle.promise
-        .then(async () => {
+        .then(async (doc) => {
+          sentFiles.current.set(doc.id, file);
+          entryFiles.current.delete(key);
           await refresh(); // the new document now shows up as Processing
           drop(key);
         })
         .catch((e: Error) => {
-          if (e.message === "Upload cancelled.") drop(key);
-          else patch(key, { error: e.message });
+          if (e.message === "Upload cancelled.") {
+            entryFiles.current.delete(key);
+            drop(key);
+          } else patch(key, { error: e.message, retryable: true });
         })
         .finally(() => {
           active.current--;
@@ -64,11 +71,38 @@ export default function DocumentsPage() {
       const label = target ? `${file.name} (new version of ${target.name})` : file.name;
       setUploads((prev) => [...prev, { key, name: label, size: file.size, percent: 0, error: problem, waiting: !problem }]);
       if (problem) return;
+      entryFiles.current.set(key, { file, documentId: target?.id });
       waiting.current.push({ key, file, documentId: target?.id });
       pump();
     },
     [usage, pump],
   );
+
+  const retryUpload = useCallback(
+    (key: string) => {
+      const saved = entryFiles.current.get(key);
+      if (!saved) return;
+      patch(key, { error: null, percent: 0, waiting: true, retryable: false });
+      waiting.current.push({ key, file: saved.file, documentId: saved.documentId });
+      pump();
+    },
+    [patch, pump],
+  );
+
+  // Returns false when the file is no longer in memory (for example after a page reload) so the list asks for it again.
+  const retryDocument = useCallback(
+    (doc: DocumentItem) => {
+      const file = sentFiles.current.get(doc.id);
+      if (!file) return false;
+      start(file, doc);
+      return true;
+    },
+    [start],
+  );
+
+  useEffect(() => {
+    for (const d of documents) if (d.status === "ready" && d.pendingVersion?.status !== "failed") sentFiles.current.delete(d.id);
+  }, [documents]);
 
   const cancel = useCallback(
     (key: string) => {
@@ -85,7 +119,7 @@ export default function DocumentsPage() {
     <>
       <PageHeader title="Documents" description="Upload documents and ask questions about them." />
       <UploadDropzone usage={usage} onFiles={(files) => files.forEach((f) => start(f))} />
-      <UploadQueue items={uploads} onCancel={cancel} onDismiss={drop} />
+      <UploadQueue items={uploads} onCancel={cancel} onDismiss={drop} onRetry={retryUpload} />
 
       <h2 className="mb-3 mt-10 text-sm font-semibold uppercase tracking-wide text-slate-500">Your documents</h2>
       {error && documents.length === 0 ? (
@@ -101,7 +135,7 @@ export default function DocumentsPage() {
           />
         </div>
       ) : (
-        <DocumentList documents={documents} onDelete={remove} onNewVersion={(doc, file) => start(file, doc)} />
+        <DocumentList documents={documents} onDelete={remove} onNewVersion={(doc, file) => start(file, doc)} onRetry={retryDocument} />
       )}
     </>
   );

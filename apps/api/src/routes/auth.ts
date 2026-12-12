@@ -20,7 +20,7 @@ const cookieOpts = {
   httpOnly: true,
   sameSite: "lax" as const,
   secure: config.cookieSecure,
-  maxAge: 7 * 24 * 3600 * 1000,
+  // No maxAge/expires: a session cookie, so the browser forgets the login when it is closed.
 };
 
 const DUMMY_HASH = await argon2.hash("not-a-real-password");
