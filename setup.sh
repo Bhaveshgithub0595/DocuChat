@@ -35,6 +35,7 @@ if [ "$OS" = "Darwin" ]; then
       echo "Starting Docker Desktop (the first start can take a minute; accept any prompts it shows)..."
       open -a Docker || true
     elif command -v colima >/dev/null 2>&1; then
+      DOCKER="$(brew --prefix 2>/dev/null || echo /opt/homebrew)/bin/docker"
       start_colima || true
     elif ! command -v brew >/dev/null 2>&1; then
       echo "Homebrew is needed to install Docker automatically. Install it from https://brew.sh, or install Docker Desktop: https://www.docker.com/products/docker-desktop" >&2
@@ -68,8 +69,16 @@ else
 fi
 
 if ! wait_for_docker; then
-  echo "Docker did not become ready. Start it manually, wait until it is running, then run this again." >&2
-  exit 1
+  if [ "$OS" = "Darwin" ] && command -v brew >/dev/null 2>&1 && ! command -v colima >/dev/null 2>&1; then
+    echo "Docker Desktop did not start. Trying Colima instead..."
+    install_colima
+    DOCKER="$(brew --prefix)/bin/docker"
+    start_colima || true
+  fi
+  if ! wait_for_docker; then
+    echo "Docker did not become ready. Start it manually, wait until it is running, then run this again." >&2
+    exit 1
+  fi
 fi
 if ! $DOCKER compose version >/dev/null 2>&1; then
   echo "Docker Compose v2 is missing. Install it: https://docs.docker.com/compose/install/" >&2
