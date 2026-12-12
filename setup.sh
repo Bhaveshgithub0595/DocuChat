@@ -147,6 +147,8 @@ fi
 echo "Starting DocuChat (the first build takes a few minutes). The browser opens at http://localhost:3000 when it is ready. Ctrl+C stops it."
 
 export COMPOSE_MENU=false
+# A key or secret already exported in the shell would override .env in Compose; .env is the source of truth here.
+unset GEMINI_API_KEY JWT_SECRET
 (
   i=0
   while [ "$i" -lt 120 ]; do
@@ -168,4 +170,4 @@ export COMPOSE_MENU=false
   done
 ) &
 
-$DOCKER compose --profile app up --build
+$DOCKER compose --profile app up --build --force-recreate

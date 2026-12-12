@@ -95,10 +95,11 @@ Set-Content -Path $envFile -Value $lines -Encoding ascii
 
 Write-Host 'Starting DocuChat (the first build takes a few minutes). Open http://localhost:3000 when it is ready. Ctrl+C stops it.'
 $env:COMPOSE_MENU = 'false'
+Remove-Item Env:GEMINI_API_KEY, Env:JWT_SECRET -ErrorAction SilentlyContinue
 Start-Job -ScriptBlock {
   for ($i = 0; $i -lt 120; $i++) {
     try { Invoke-WebRequest -Uri 'http://localhost:3000/login' -UseBasicParsing -TimeoutSec 3 | Out-Null; Start-Process 'cmd.exe' -ArgumentList '/c start "" http://localhost:3000' -WindowStyle Hidden; break } catch { Start-Sleep -Seconds 5 }
   }
 } | Out-Null
 
-docker compose --profile app up --build
+docker compose --profile app up --build --force-recreate
