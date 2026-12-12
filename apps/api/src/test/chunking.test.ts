@@ -446,7 +446,9 @@ describe("backfill", () => {
     const v2 = await ver(id, 2);
     await makeLegacy(v1.id);
     await makeLegacy(v2.id);
-    fs.rmSync((await import("../storage.js")).storage.pathFor(v2.storage_key));
+    const { storage } = await import("../storage.js");
+    await pool.query("DELETE FROM file_blobs WHERE storage_key=$1", [v2.storage_key]);
+    fs.rmSync(storage.pathFor(v2.storage_key));
 
     const r = await backfillChunks({ userId: u.id });
     expect(r.scanned).toBe(1);

@@ -156,6 +156,19 @@ if [ -z "$key" ]; then
   fi
 fi
 
+if ! grep -qE "^[[:space:]]*SHARED_DATABASE_URL[[:space:]]*=" .env; then
+  echo "Optional: paste a shared Postgres URL (e.g. Neon, with pgvector) so every machine uses one central database."
+  printf "Shared database URL (Enter alone = local database on this machine): "
+  printf '\033[?2004l'
+  stty -echo 2>/dev/null || true
+  read -r dburl || dburl=""
+  stty echo 2>/dev/null || true
+  echo
+  dburl=$(printf '%s' "$dburl" | sed "s/$(printf '\033')\[20[01]~//g; s/\[20[01]~//g" | tr -cd '\041-\176')
+  echo "SHARED_DATABASE_URL=$dburl" >> .env
+  if [ -n "$dburl" ]; then echo "Shared database saved."; else echo "Using the local database."; fi
+fi
+
 echo "Starting DocuChat (the first build takes a few minutes). The browser opens at http://localhost:3000 when it is ready. Ctrl+C stops it."
 
 export COMPOSE_MENU=false
