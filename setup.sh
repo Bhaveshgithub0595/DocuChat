@@ -103,16 +103,42 @@ if [ "${#secret}" -lt 32 ]; then
   echo "Generated a new JWT_SECRET."
 fi
 
+clean_key() {
+  k=$(printf '%s' "$1" | grep -o 'AIza[0-9A-Za-z_-]\{35\}' | head -n 1 || true)
+  if [ -z "$k" ]; then
+    k=$(printf '%s' "$1" | sed 's/\[20[01]~//g' | tr -cd 'A-Za-z0-9_-')
+    [ "${#k}" -ge 30 ] || k=""
+  fi
+  printf '%s' "$k"
+}
+
 key=$(get_value GEMINI_API_KEY)
+cleaned=$(clean_key "$key")
+if [ -n "$key" ] && [ "$key" != "$cleaned" ]; then
+  echo "The saved Gemini key looks malformed; asking for it again."
+  key=""
+fi
 if [ -z "$key" ]; then
   echo "A free Gemini API key is needed (no card): https://aistudio.google.com/apikey"
-  printf "Paste your Gemini API key (input hidden, Enter to skip): "
-  stty -echo 2>/dev/null || true
-  read -r key || key=""
-  stty echo 2>/dev/null || true
-  echo
+  tries=0
+  while [ -z "$key" ] && [ "$tries" -lt 3 ]; do
+    tries=$((tries + 1))
+    printf "Paste your Gemini API key and press Enter (Enter alone to skip): "
+    printf '\033[?2004l'
+    stty -echo 2>/dev/null || true
+    read -r raw || raw=""
+    stty echo 2>/dev/null || true
+    echo
+    [ -n "$raw" ] || break
+    key=$(clean_key "$raw")
+    [ -n "$key" ] || echo "That does not look like a Gemini key (it usually starts with AIza). Try again."
+  done
+  grep -vE "^[[:space:]]*GEMINI_API_KEY[[:space:]]*=" .env > .env.tmp || true
+  mv .env.tmp .env
+  chmod 600 .env
   if [ -n "$key" ]; then
     echo "GEMINI_API_KEY=$key" >> .env
+    echo "Gemini key saved."
   else
     echo "No key given: the app will start but cannot index documents or answer questions."
   fi

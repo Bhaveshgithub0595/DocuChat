@@ -60,13 +60,32 @@ if (-not $secret -or $secret.Length -lt 32) {
   Write-Host 'Generated a new JWT_SECRET.'
 }
 
+function Clean-Key($raw) {
+  if (-not $raw) { return '' }
+  if ($raw -match 'AIza[0-9A-Za-z_-]{35}') { return $Matches[0] }
+  $k = ($raw -replace '[^A-Za-z0-9_-]', '')
+  if ($k.Length -ge 30) { return $k }
+  return ''
+}
+
 $key = Get-EnvValue 'GEMINI_API_KEY'
+if ($key -and $key -ne (Clean-Key $key)) {
+  Write-Host 'The saved Gemini key looks malformed; asking for it again.'
+  $key = $null
+}
 if (-not $key) {
   Write-Host 'A free Gemini API key is needed (no card): https://aistudio.google.com/apikey'
-  $secure = Read-Host 'Paste your Gemini API key (input hidden, Enter to skip)' -AsSecureString
-  $key = [System.Net.NetworkCredential]::new('', $secure).Password
+  for ($t = 0; $t -lt 3 -and -not $key; $t++) {
+    $secure = Read-Host 'Paste your Gemini API key and press Enter (Enter alone to skip)' -AsSecureString
+    $raw = [System.Net.NetworkCredential]::new('', $secure).Password
+    if (-not $raw) { break }
+    $key = Clean-Key $raw
+    if (-not $key) { Write-Host 'That does not look like a Gemini key (it usually starts with AIza). Try again.' }
+  }
+  $lines = @($lines | Where-Object { $_ -notmatch '^\s*GEMINI_API_KEY\s*=' })
   if ($key) {
-    $lines = @($lines | Where-Object { $_ -notmatch '^\s*GEMINI_API_KEY\s*=' }) + "GEMINI_API_KEY=$key"
+    $lines += "GEMINI_API_KEY=$key"
+    Write-Host 'Gemini key saved.'
   } else {
     Write-Host 'No key given: the app will start but cannot index documents or answer questions.' -ForegroundColor Yellow
   }
