@@ -8,7 +8,7 @@ cd "$(dirname "$0")"
 DOCKER=docker
 wait_for_docker() {
   i=0
-  while ! $DOCKER info >/dev/null 2>&1; do
+  while ! { $DOCKER info; } >/dev/null 2>&1; do
     i=$((i + 1))
     if [ "$i" -gt 60 ]; then return 1; fi
     sleep 3
