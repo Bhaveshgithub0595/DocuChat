@@ -41,7 +41,7 @@ if [ "$OS" = "Darwin" ]; then
       exit 1
     elif id -Gn | tr ' ' '\n' | grep -qx admin; then
       echo "Installing Docker Desktop (may ask for your password)..."
-      brew install --cask docker || install_colima
+      brew reinstall --cask docker || brew install --cask docker || install_colima
       if [ -d /Applications/Docker.app ]; then open -a Docker || true; else start_colima || true; fi
     else
       install_colima
