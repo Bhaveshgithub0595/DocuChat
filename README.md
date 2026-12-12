@@ -18,7 +18,6 @@ Then run one of:
 
 The script generates a secure `JWT_SECRET` for you, asks you to paste your Gemini key (hidden, stored only in the git-ignored `.env`), and starts everything. The browser opens automatically at **http://localhost:3000** once the app is ready (a few minutes the first time); sign up, accept the notice, upload a small dummy document and ask questions. Stop with Ctrl+C, then `docker compose --profile app down` (add `-v` to also delete all data). Re-running the script reuses your saved `.env`. Use only dummy or public documents. Details and manual setup are under Start below.
 
-**Shared central database (optional, not asked by the script).** By default each machine has its own local database. To share one, add `SHARED_DATABASE_URL=<postgres url>` to the git-ignored `.env` before running the script, using a free hosted Postgres with pgvector (for example a Neon project: https://neon.tech, connection string with `?sslmode=require`). Every machine with the same URL then shares accounts, documents and answers. Uploaded file bytes are stored in that database too (table `file_blobs`), so a document uploaded on one machine opens and processes on any other; the local `uploads` folder is only a cache. Never commit the URL.
 
 ## Architecture
 

@@ -218,11 +218,6 @@ documentsRouter.get("/:id/file", async (req, res, next) => {
       res.status(206).setHeader("Content-Range", `bytes ${start}-${end}/${size}`);
     }
     res.setHeader("Content-Length", String(range ? range.end - range.start + 1 : size));
-    try {
-      await storage.ensureLocal(r.storage_key);
-    } catch (err: any) {
-      throw err.code === "ENOENT" ? new HttpError(404, "not_found", "File not found.") : err;
-    }
     const stream = storage.openRead(r.storage_key, range);
     stream.on("error", (err: any) => {
       if (!res.headersSent) next(err.code === "ENOENT" ? new HttpError(404, "not_found", "File not found.") : err);

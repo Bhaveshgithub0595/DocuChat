@@ -48,23 +48,10 @@ describe("upload validation", () => {
       const { rows } = await pool.query("SELECT user_id, storage_key, sha256, size_bytes FROM document_versions WHERE document_id=$1", [res.body.document.id]);
       expect(rows[0].user_id).toBe(a.id);
       expect(fs.existsSync(storage.pathFor(rows[0].storage_key))).toBe(true);
-      expect((await pool.query("SELECT 1 FROM file_blobs WHERE storage_key=$1", [rows[0].storage_key])).rowCount).toBe(1);
     }
     const list = await a.agent.get("/documents").expect(200);
     expect(list.body.documents.length).toBeGreaterThanOrEqual(3);
     expect(list.body.usage.maxFileBytes).toBe(config.maxFileBytes);
-  });
-
-  it("serves a file that only exists in the database (uploaded on another machine) and removes it on delete", async () => {
-    const res = await upload(a, pdf(), "remote.pdf").expect(201);
-    const { rows } = await pool.query("SELECT storage_key FROM document_versions WHERE document_id=$1", [res.body.document.id]);
-    const key = rows[0].storage_key;
-    fs.rmSync(storage.pathFor(key));
-    expect((await storage.read(key)).length).toBeGreaterThan(0);
-    expect(fs.existsSync(storage.pathFor(key))).toBe(true);
-    await storage.remove(key);
-    expect((await pool.query("SELECT 1 FROM file_blobs WHERE storage_key=$1", [key])).rowCount).toBe(0);
-    await expect(storage.read(key)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("rejects unsupported extensions, empty files and content that does not match", async () => {

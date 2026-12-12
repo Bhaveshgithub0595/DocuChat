@@ -27,7 +27,7 @@ services:
       dockerfile: apps/api/Dockerfile
     command: ["npx", "tsx", "src/db/migrate.ts"]
     environment:
-      DATABASE_URL: ${SHARED_DATABASE_URL:-postgres://cwyd:cwyd@postgres:5432/cwyd}
+      DATABASE_URL: postgres://cwyd:cwyd@postgres:5432/cwyd
       # Only so the shared config loads; a missing secret stops the whole start here with a clear message.
       JWT_SECRET: ${JWT_SECRET:-}
     depends_on:
@@ -41,8 +41,7 @@ services:
       context: .
       dockerfile: apps/api/Dockerfile
     environment: &api-env
-      # Set SHARED_DATABASE_URL (a hosted Postgres with pgvector, e.g. Neon) so every machine uses one central database.
-      DATABASE_URL: ${SHARED_DATABASE_URL:-postgres://cwyd:cwyd@postgres:5432/cwyd}
+      DATABASE_URL: postgres://cwyd:cwyd@postgres:5432/cwyd
       # Required: the API refuses to start in production without a real secret (set it in the root .env).
       JWT_SECRET: ${JWT_SECRET:-}
       # The browser origin; the CSRF check compares the request Origin with this value.
