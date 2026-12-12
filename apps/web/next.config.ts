@@ -12,6 +12,9 @@ const nextConfig: NextConfig = {
   async rewrites() {
     return proxyApi ? [{ source: "/api/:path*", destination: `${apiTarget}/:path*` }] : [];
   },
+  // Next buffers proxied request bodies and silently truncates them at 10 MB, which breaks uploads (the API allows 50 MB
+  // plus multipart overhead). Keep this above MAX_FILE_BYTES.
+  experimental: { middlewareClientMaxBodySize: "55mb" },
   /* config options here */
   cacheComponents: true,
   partialPrefetching: true,

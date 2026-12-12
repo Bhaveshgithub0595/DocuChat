@@ -73,13 +73,47 @@ Stop with `Ctrl+C` (or `docker compose --profile app down` if detached). Your da
 Order: `postgres` (healthy) → `migrate` (exit 0) → `api` + `worker` → `web`. The worker has no HTTP endpoint, so it has no health check; it restarts automatically if it exits.
 
 **One origin.** The browser only talks to `http://localhost:3000`. The web image is built with `NEXT_PUBLIC_API_URL=/api`, and Next.js rewrites `/api/*` to `http://api:4000/*` inside the Compose network. So the SameSite=Lax login cookie and the API's origin check (`WEB_ORIGIN`) keep working unchanged. Port 4000 is also published on localhost for direct API access (curl, tests).
-- **Reverse proxy:** exactly one proxy (Next.js) sits in front of the API, so Compose sets `TRUST_PROXY=1`; the per-IP login/signup rate limit then uses the real client address. It is 0 (off) everywhere else.
+- **Reverse proxy / `TRUST_PROXY`:** Compose passes `TRUST_PROXY` (default `1`) to the API. Next.js forwards `X-Forwarded-For` unchanged and does not add a hop, so `1` is correct both for local Docker and for Caddy → Next.js → API (Caddy overwrites any client-supplied header with the real client address). Behind Caddy the per-IP login/signup limit therefore sees the real client. Without Caddy (plain local Docker) browsers send no such header, so every local user shares the Next.js container's address; that is fine for one machine. Never publish port 3000 or 4000 directly in production: a client could then forge the header. It is 0 (off) outside Compose.
 - **Cookies:** the containers run with `NODE_ENV=production`, where the login cookie is `Secure` by default, which plain-http `localhost` cannot use in every browser. Compose therefore sets `COOKIE_SECURE=false`. If you serve DocuChat over HTTPS, set `COOKIE_SECURE=true` (and `WEB_ORIGIN` to your https origin; both are runtime variables, no rebuild needed). In production the API refuses to start if `COOKIE_SECURE=false` is combined with any `WEB_ORIGIN` other than plain-http `localhost`/`127.0.0.1`, so an insecure cookie cannot be deployed by accident.
 - **Changing the port or host:** `WEB_ORIGIN` must equal the address in the browser's address bar. The web image does not need rebuilding for that.
 - **Redis:** not used by anything in this project (no queue or cache code; jobs are queued in Postgres), so it was removed from Compose.
 - **API runtime:** the Docker `api`, `worker` and `migrate` services run the TypeScript source directly with `tsx` (`npx tsx src/...`); the image does not run compiled files from `dist`. `npm run build` (tsc) is only a type-check/compile step and its output is not used by Docker.
 
 Data: `pgdata` (database) and `uploads` (uploaded files) are named Docker volumes; back them up together (see Backup/restore below). The host `npm run dev:*` setup uses `apps/api/uploads` instead, a separate file store.
+
+## Deploy on Oracle Cloud Always Free (Ubuntu ARM64)
+
+Not yet exercised on a real Oracle VM: this stack was verified on x86_64 Docker, and every image used is multi-architecture, so the first build on ARM64 is the real test.
+
+1. **VM:** `VM.Standard.A1.Flex` (Ampere ARM), 2 OCPU / 12 GB RAM, Ubuntu 22.04/24.04 aarch64, 50-100 GB boot volume (all within Always Free). Reserve the public IP. Idle use is about 1-1.5 GB RAM; the Next.js build peaks near 2 GB. The Always Free AMD micro shape (1 GB) is too small.
+2. **Firewall:** open only TCP 22 (ideally your IP only), 80 and 443, in **both** the OCI security list/NSG and the VM's iptables (Oracle's Ubuntu image blocks other ports by default). Do not open 3000, 4000 or 5432; Compose binds them to `127.0.0.1`.
+3. **Install:** Docker Engine and the compose plugin (`docker compose version`), then `git clone https://github.com/Bhaveshgithub0595/DocuChat && cd DocuChat`.
+4. **Secrets:** create `.env` beside `docker-compose.yml` on the VM only (`chmod 600 .env`, never commit it):
+   ```
+   JWT_SECRET=<node -e "console.log(require('crypto').randomBytes(32).toString('hex'))">
+   GEMINI_API_KEY=<your key>
+   WEB_ORIGIN=https://docs.example.com
+   COOKIE_SECURE=true
+   TRUST_PROXY=1
+   ```
+   `WEB_ORIGIN` must be exactly the public https origin. With `COOKIE_SECURE=false` and a non-localhost origin the API refuses to start.
+5. **Start:** `docker compose --profile app up -d --build` (the first ARM build takes several minutes). All services restart automatically after a reboot.
+6. **HTTPS:** point a DNS A record at the VM and put Caddy on the host (`sudo apt install caddy`) with this `/etc/caddy/Caddyfile`, then `sudo systemctl reload caddy`:
+   ```
+   docs.example.com {
+       reverse_proxy 127.0.0.1:3000
+   }
+   ```
+   Caddy obtains and renews the certificate automatically and replaces any `X-Forwarded-For` sent by clients, which is why `TRUST_PROXY=1` is correct. Proxy only the web service; it forwards `/api/*` to the API internally. Uploads up to the 50 MB limit pass through the Next.js proxy (`middlewareClientMaxBodySize` is set to 55 MB in `apps/web/next.config.ts`; keep it above `MAX_FILE_BYTES`; the proxy buffers an upload in memory while forwarding it).
+7. **Persistence and backups:** the `pgdata` and `uploads` named volumes live on the VM's boot volume. `docker compose down` keeps them; never run `down -v` or `docker volume prune`. Nightly backup example (cron), copied off the VM:
+   ```
+   docker compose exec -T postgres pg_dump -U cwyd cwyd | gzip > backup-$(date +%F).sql.gz
+   docker run --rm -v <project>_uploads:/d -v "$PWD":/b alpine tar czf /b/uploads-$(date +%F).tgz -C /d .
+   ```
+   (`<project>` is the Compose project name, usually the directory name; check with `docker volume ls`.)
+8. **Safe update:** `git pull && docker compose --profile app up -d --build`. This recreates containers and applies new migrations without touching the volumes.
+
+Remaining deployment risks: Postgres uses the static `cwyd` credentials (reachable only on the Compose network and loopback), and the Gemini free-tier quota, not the VM, limits how fast documents are processed.
 
 ## Development start (hot reload, host Node)
 ```
@@ -101,7 +135,7 @@ Defaults work for local development. Put overrides in `apps/api/.env` (git-ignor
 | `DATABASE_URL` | `postgres://cwyd:cwyd@localhost:5432/cwyd` | matches docker-compose |
 | `JWT_SECRET` | dev-only value | **Required in production**; use a long random string |
 | `WEB_ORIGIN` | `http://localhost:3000` | allowed browser origin (CORS); also checked on uploads/deletes (CSRF) |
-| `TRUST_PROXY` | 0 | number of reverse proxies in front of the API (Compose sets 1) |
+| `TRUST_PROXY` | 0 | number of reverse proxies that set `X-Forwarded-For` in front of the API (Compose default 1, also correct behind Caddy) |
 | `COOKIE_SECURE` | true in production, else false | `Secure` flag of the login cookie; Compose sets false for plain-http localhost |
 | `UPLOAD_DIR` | `apps/api/uploads` | where uploaded files are stored (git-ignored) |
 | `MAX_FILE_BYTES` | 50 MB | largest single file |
