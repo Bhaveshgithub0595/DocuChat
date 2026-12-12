@@ -88,6 +88,20 @@ if ! $DOCKER compose version >/dev/null 2>&1; then
   exit 1
 fi
 
+# Leftovers from a removed Docker Desktop: its credential helper no longer exists and breaks image pulls.
+cfg="$HOME/.docker/config.json"
+if [ -f "$cfg" ] && grep -q '"credsStore"[[:space:]]*:[[:space:]]*"desktop"' "$cfg" && ! command -v docker-credential-desktop >/dev/null 2>&1; then
+  echo "Removing the stale Docker Desktop credential helper from $cfg (backup: $cfg.bak)."
+  cp "$cfg" "$cfg.bak"
+  sed 's/"credsStore"[[:space:]]*:[[:space:]]*"desktop"/"credsStore": ""/' "$cfg.bak" > "$cfg"
+fi
+# Colima setups need the buildx plugin for fast builds (the classic builder still works without it).
+if [ "$OS" = "Darwin" ] && command -v brew >/dev/null 2>&1 && ! $DOCKER buildx version >/dev/null 2>&1; then
+  yes | brew install docker-buildx || true
+  mkdir -p "$HOME/.docker/cli-plugins"
+  ln -sf "$(brew --prefix)/opt/docker-buildx/bin/docker-buildx" "$HOME/.docker/cli-plugins/docker-buildx" || true
+fi
+
 touch .env
 chmod 600 .env
 
