@@ -74,7 +74,7 @@ Order: `postgres` (healthy) → `migrate` (exit 0) → `api` + `worker` → `web
 
 **One origin.** The browser only talks to `http://localhost:3000`. The web image is built with `NEXT_PUBLIC_API_URL=/api`, and Next.js rewrites `/api/*` to `http://api:4000/*` inside the Compose network. So the SameSite=Lax login cookie and the API's origin check (`WEB_ORIGIN`) keep working unchanged. Port 4000 is also published on localhost for direct API access (curl, tests).
 - **Reverse proxy:** exactly one proxy (Next.js) sits in front of the API, so Compose sets `TRUST_PROXY=1`; the per-IP login/signup rate limit then uses the real client address. It is 0 (off) everywhere else.
-- **Cookies:** the containers run with `NODE_ENV=production`, where the login cookie is `Secure` by default, which plain-http `localhost` cannot use in every browser. Compose therefore sets `COOKIE_SECURE=false`. If you serve DocuChat over HTTPS, set `COOKIE_SECURE=true` (and `WEB_ORIGIN` to your https origin; both are runtime variables, no rebuild needed).
+- **Cookies:** the containers run with `NODE_ENV=production`, where the login cookie is `Secure` by default, which plain-http `localhost` cannot use in every browser. Compose therefore sets `COOKIE_SECURE=false`. If you serve DocuChat over HTTPS, set `COOKIE_SECURE=true` (and `WEB_ORIGIN` to your https origin; both are runtime variables, no rebuild needed). In production the API refuses to start if `COOKIE_SECURE=false` is combined with any `WEB_ORIGIN` other than plain-http `localhost`/`127.0.0.1`, so an insecure cookie cannot be deployed by accident.
 - **Changing the port or host:** `WEB_ORIGIN` must equal the address in the browser's address bar. The web image does not need rebuilding for that.
 - **Redis:** not used by anything in this project (no queue or cache code; jobs are queued in Postgres), so it was removed from Compose.
 - **API runtime:** the Docker `api`, `worker` and `migrate` services run the TypeScript source directly with `tsx` (`npx tsx src/...`); the image does not run compiled files from `dist`. `npm run build` (tsc) is only a type-check/compile step and its output is not used by Docker.
@@ -132,7 +132,7 @@ The web app reads `NEXT_PUBLIC_API_URL` at build time (default `http://localhost
 ## Authentication
 Authentication currently uses **email and password** only (there is no Google or other third-party sign-in).
 - Passwords are hashed with argon2; sessions are JWTs in an HttpOnly, SameSite=Lax cookie (7 days).
-- Each user has a `token_version`; increasing it signs out all of that user's existing sessions.
+- Each user has a `token_version`; increasing it signs out all of that user's existing sessions. **Logout increments it**, so the JWT is revoked server-side (a copied token stops working immediately), but because there is one counter per user, logging out on one device signs the user out on all devices. Per-device logout would need a sessions table and was left out of scope.
 - Signup takes an optional full name; email and password are required (min 8 characters).
 - **CSRF:** `POST /auth/signup`, `/auth/login` and `/auth/logout` (like all other state-changing routes) require the exact `WEB_ORIGIN` as `Origin` (or `Referer`) and the header `X-Requested-With: docuchat`; otherwise `403 csrf`. The web client sends both on every non-GET request, so a cross-site page cannot force a login or logout.
 

@@ -1,5 +1,6 @@
 import { Router } from "express";
 import argon2 from "argon2";
+import jwt from "jsonwebtoken";
 import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { pool } from "../db/pool.js";
@@ -61,8 +62,28 @@ authRouter.post("/login", csrfGuard, limiter, async (req, res) => {
   res.cookie(COOKIE, signToken(user.id, user.token_version), cookieOpts).json({ id: user.id, email: user.email, name: user.name });
 });
 
-authRouter.post("/logout", csrfGuard, (_req, res) => {
-  res.clearCookie(COOKIE, { httpOnly: true, sameSite: "lax", secure: config.cookieSecure }).status(204).end();
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Logout revokes the session server-side: bumping users.token_version makes every JWT issued so far for this user fail
+// requireAuth (this signs out all of the user's devices, not only this browser). A missing or invalid cookie just clears it.
+authRouter.post("/logout", csrfGuard, async (req, res, next) => {
+  try {
+    const token = req.cookies?.[COOKIE];
+    if (token) {
+      try {
+        const p = jwt.verify(token, config.jwtSecret, { algorithms: ["HS256"] });
+        // Only a well-formed payload (uuid sub, non-negative integer tv) may touch the database.
+        if (typeof p === "object" && p !== null && typeof p.sub === "string" && UUID_RE.test(p.sub) && Number.isSafeInteger(p.tv) && (p.tv as number) >= 0) {
+          await pool.query("UPDATE users SET token_version = token_version + 1 WHERE id=$1 AND token_version=$2", [p.sub, p.tv]);
+        }
+      } catch (e: any) {
+        if (e?.name !== "JsonWebTokenError" && e?.name !== "TokenExpiredError" && e?.name !== "NotBeforeError") throw e;
+      }
+    }
+    res.clearCookie(COOKIE, { httpOnly: true, sameSite: "lax", secure: config.cookieSecure }).status(204).end();
+  } catch (e) {
+    next(e);
+  }
 });
 
 authRouter.get("/me", requireAuth, async (req, res) => {

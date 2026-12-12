@@ -6,6 +6,28 @@ const num = (v: string | undefined, fallback: number) => {
   return v !== undefined && v !== "" && Number.isFinite(n) && n > 0 ? n : fallback;
 };
 
+/**
+ * Decides the Secure flag of the login cookie. Outside production it follows COOKIE_SECURE (default false). In production
+ * it defaults to true, and an insecure cookie is allowed only for a plain-http loopback origin (local Docker): any other
+ * WEB_ORIGIN with COOKIE_SECURE=false, or an unrecognised COOKIE_SECURE value, is a startup error rather than a silent downgrade.
+ */
+export function cookieSecureFor(env: NodeJS.ProcessEnv): boolean {
+  const raw = env.COOKIE_SECURE;
+  if (env.NODE_ENV !== "production") return raw === "true";
+  if (raw !== undefined && raw !== "" && raw !== "true" && raw !== "false") throw new Error('COOKIE_SECURE must be "true" or "false"');
+  const secure = raw === undefined || raw === "" ? true : raw === "true";
+  if (secure) return true;
+  let local = false;
+  try {
+    const u = new URL(env.WEB_ORIGIN ?? "http://localhost:3000");
+    local = u.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
+  } catch {
+    /* invalid origin: not local */
+  }
+  if (!local) throw new Error("COOKIE_SECURE=false is only allowed in production for a plain-http localhost WEB_ORIGIN. Set COOKIE_SECURE=true when serving over HTTPS.");
+  return false;
+}
+
 // Read at call time (not destructured at import) so tests can adjust limits.
 export const config = {
   port: Number(process.env.PORT ?? 4000),
@@ -15,8 +37,9 @@ export const config = {
   isProd: process.env.NODE_ENV === "production",
   // Number of reverse proxies in front of the API (0 = none). Docker Compose sets 1 (the Next.js proxy).
   trustProxy: Number.isInteger(Number(process.env.TRUST_PROXY)) ? Number(process.env.TRUST_PROXY) : 0,
-  // Cookies are Secure in production unless COOKIE_SECURE=false (plain-http local Docker). Set true behind HTTPS.
-  cookieSecure: process.env.COOKIE_SECURE ? process.env.COOKIE_SECURE === "true" : process.env.NODE_ENV === "production",
+  // Cookies are Secure in production. COOKIE_SECURE=false is accepted in production only for a plain-http localhost origin
+  // (local Docker); any other origin must use true, otherwise the process refuses to start (see cookieSecureFor).
+  cookieSecure: cookieSecureFor(process.env),
 
   uploadDir: path.resolve(process.cwd(), process.env.UPLOAD_DIR ?? "uploads"),
   maxFileBytes: num(process.env.MAX_FILE_BYTES, 50 * 1024 * 1024),

@@ -1,8 +1,9 @@
 import { afterAll, describe, expect, it } from "vitest";
 import request from "supertest";
+import jwt from "jsonwebtoken";
 import { createApp } from "../app.js";
 import { pool } from "../db/pool.js";
-import { config } from "../config.js";
+import { config, cookieSecureFor } from "../config.js";
 
 const app = createApp();
 const email = `t${Date.now()}@example.com`;
@@ -33,6 +34,55 @@ describe("auth", () => {
     await agent.get("/auth/me").expect(200);
     await same(agent.post("/auth/logout")).expect(204);
     await agent.get("/auth/me").expect(401);
+  });
+
+  it("logout revokes the issued JWT server-side, not just the browser cookie", async () => {
+    const agent = request.agent(app);
+    const login = await same(agent.post("/auth/login")).send({ email, password: "password123" }).expect(200);
+    const saved = String(login.headers["set-cookie"]).split(";")[0]; // the token a thief could have copied
+    await request(app).get("/auth/me").set("Cookie", saved).expect(200);
+    await same(agent.post("/auth/logout")).expect(204);
+    await request(app).get("/auth/me").set("Cookie", saved).expect(401);
+    const fresh = request.agent(app);
+    await same(fresh.post("/auth/login")).send({ email, password: "password123" }).expect(200);
+    await fresh.get("/auth/me").expect(200);
+  });
+
+  it("logout signs out the user's other sessions too, and without a valid cookie it only clears it", async () => {
+    const a = request.agent(app);
+    const b = request.agent(app);
+    await same(a.post("/auth/login")).send({ email, password: "password123" }).expect(200);
+    await same(b.post("/auth/login")).send({ email, password: "password123" }).expect(200);
+    await same(a.post("/auth/logout")).expect(204);
+    await b.get("/auth/me").expect(401);
+    const before = (await pool.query("SELECT token_version FROM users WHERE email=$1", [email])).rows[0].token_version;
+    await same(request(app).post("/auth/logout")).expect(204);
+    await same(request(app).post("/auth/logout")).set("Cookie", "cwyd_token=abc.def.ghi").expect(204);
+    expect((await pool.query("SELECT token_version FROM users WHERE email=$1", [email])).rows[0].token_version).toBe(before);
+  });
+
+  it("logout with validly signed but malformed claims clears the cookie and changes nothing", async () => {
+    const { rows } = await pool.query("SELECT id, token_version FROM users WHERE email=$1", [email]);
+    const { id, token_version } = rows[0];
+    const sign = (claims: object) => jwt.sign(claims, config.jwtSecret, { algorithm: "HS256", expiresIn: "1h" });
+    const bad = [
+      { sub: id }, // tv missing
+      { sub: id, tv: -1 },
+      { sub: id, tv: 1.5 },
+      { sub: id, tv: "0" },
+      { tv: token_version }, // sub missing
+      { sub: "", tv: token_version },
+      { sub: 123, tv: token_version },
+      { sub: "not-a-uuid", tv: token_version },
+    ];
+    for (const claims of bad) {
+      const res = await same(request(app).post("/auth/logout")).set("Cookie", `cwyd_token=${sign(claims)}`).expect(204);
+      expect(String(res.headers["set-cookie"])).toMatch(/cwyd_token=;/);
+    }
+    expect((await pool.query("SELECT token_version FROM users WHERE id=$1", [id])).rows[0].token_version).toBe(token_version);
+    const expired = jwt.sign({ sub: id, tv: token_version }, config.jwtSecret, { algorithm: "HS256", expiresIn: -10 });
+    await same(request(app).post("/auth/logout")).set("Cookie", `cwyd_token=${expired}`).expect(204);
+    expect((await pool.query("SELECT token_version FROM users WHERE id=$1", [id])).rows[0].token_version).toBe(token_version);
   });
 
   it("gives the same error for unknown email and wrong password", async () => {
@@ -79,6 +129,30 @@ describe("auth", () => {
   it("has no Google sign-in routes", async () => {
     await request(app).get("/auth/google").expect(404);
     await request(app).get("/auth/google/callback").expect(404);
+  });
+
+  describe("cookie Secure flag (cookieSecureFor)", () => {
+    const prod = { NODE_ENV: "production" } as NodeJS.ProcessEnv;
+    it("outside production it follows COOKIE_SECURE and defaults to false", () => {
+      expect(cookieSecureFor({} as NodeJS.ProcessEnv)).toBe(false);
+      expect(cookieSecureFor({ NODE_ENV: "development", COOKIE_SECURE: "true" } as NodeJS.ProcessEnv)).toBe(true);
+    });
+    it("in production it is Secure by default, also for an https origin", () => {
+      expect(cookieSecureFor(prod)).toBe(true);
+      expect(cookieSecureFor({ ...prod, WEB_ORIGIN: "https://docs.example.com" })).toBe(true);
+      expect(cookieSecureFor({ ...prod, COOKIE_SECURE: "true", WEB_ORIGIN: "https://docs.example.com" })).toBe(true);
+    });
+    it("in production COOKIE_SECURE=false is allowed only for plain-http localhost (local Docker)", () => {
+      expect(cookieSecureFor({ ...prod, COOKIE_SECURE: "false" })).toBe(false);
+      expect(cookieSecureFor({ ...prod, COOKIE_SECURE: "false", WEB_ORIGIN: "http://localhost:3000" })).toBe(false);
+      expect(cookieSecureFor({ ...prod, COOKIE_SECURE: "false", WEB_ORIGIN: "http://127.0.0.1:3000" })).toBe(false);
+    });
+    it("in production an insecure cookie for any other origin, or a bad value, stops startup", () => {
+      expect(() => cookieSecureFor({ ...prod, COOKIE_SECURE: "false", WEB_ORIGIN: "https://docs.example.com" })).toThrow(/COOKIE_SECURE=false/);
+      expect(() => cookieSecureFor({ ...prod, COOKIE_SECURE: "false", WEB_ORIGIN: "http://docs.example.com" })).toThrow(/COOKIE_SECURE=false/);
+      expect(() => cookieSecureFor({ ...prod, COOKIE_SECURE: "false", WEB_ORIGIN: "http://localhost.evil.example" })).toThrow();
+      expect(() => cookieSecureFor({ ...prod, COOKIE_SECURE: "0" })).toThrow(/true.*false/);
+    });
   });
 
   describe("CSRF guard on login, signup and logout", () => {
