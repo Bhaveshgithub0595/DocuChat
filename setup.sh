@@ -4,13 +4,51 @@
 set -eu
 cd "$(dirname "$0")"
 
+DOCKER=docker
+wait_for_docker() {
+  i=0
+  while ! $DOCKER info >/dev/null 2>&1; do
+    i=$((i + 1))
+    if [ "$i" -gt 60 ]; then return 1; fi
+    sleep 3
+  done
+}
+
 if ! command -v docker >/dev/null 2>&1; then
-  echo "Docker is not installed or not on PATH. Install Docker first: https://docs.docker.com/get-docker/" >&2
-  exit 1
+  echo "Docker is not installed."
+  printf "Install it now? (needs internet; may ask for your password) [Y/n]: "
+  read -r ans || ans=""
+  case "$ans" in n|N) echo "Install Docker first: https://docs.docker.com/get-docker/" >&2; exit 1 ;; esac
+  case "$(uname -s)" in
+    Darwin)
+      if ! command -v brew >/dev/null 2>&1; then
+        echo "Homebrew is needed to install Docker automatically. Install Docker Desktop manually: https://www.docker.com/products/docker-desktop" >&2
+        exit 1
+      fi
+      brew install --cask docker
+      open -a Docker
+      ;;
+    Linux)
+      curl -fsSL https://get.docker.com | sudo sh
+      sudo systemctl enable --now docker 2>/dev/null || sudo service docker start 2>/dev/null || true
+      ;;
+    *) echo "Unsupported OS. Install Docker manually: https://docs.docker.com/get-docker/" >&2; exit 1 ;;
+  esac
 fi
+
 if ! docker info >/dev/null 2>&1; then
-  echo "Docker is installed but not running (or you lack permission). Start Docker and run this again." >&2
-  exit 1
+  if [ "$(uname -s)" = "Darwin" ]; then
+    echo "Starting Docker Desktop (the first start can take a minute; accept any prompts it shows)..."
+    open -a Docker || true
+  elif docker info 2>&1 | grep -qi "permission denied"; then
+    DOCKER="sudo docker"
+  else
+    sudo systemctl start docker 2>/dev/null || sudo service docker start 2>/dev/null || true
+  fi
+  if ! wait_for_docker; then
+    echo "Docker did not become ready. Start it manually and run this again." >&2
+    exit 1
+  fi
 fi
 
 touch .env
@@ -44,4 +82,4 @@ if [ -z "$key" ]; then
 fi
 
 echo "Starting DocuChat (the first build takes a few minutes). Open http://localhost:3000 when it is ready. Ctrl+C stops it."
-docker compose --profile app up --build
+$DOCKER compose --profile app up --build

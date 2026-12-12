@@ -3,14 +3,45 @@
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
-if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
-  Write-Host 'Docker is not installed or not on PATH. Install Docker Desktop first: https://www.docker.com/products/docker-desktop' -ForegroundColor Red
-  exit 1
+function Find-Docker {
+  if (Get-Command docker -ErrorAction SilentlyContinue) { return $true }
+  $bin = Join-Path $env:ProgramFiles 'Docker\Docker\resources\bin'
+  if (Test-Path (Join-Path $bin 'docker.exe')) { $env:Path += ";$bin"; return $true }
+  return $false
 }
+
+if (-not (Find-Docker)) {
+  Write-Host 'Docker is not installed.'
+  $ans = Read-Host 'Install Docker Desktop now with winget? (needs internet and admin approval) [Y/n]'
+  if ($ans -match '^[nN]') { Write-Host 'Install Docker Desktop first: https://www.docker.com/products/docker-desktop' -ForegroundColor Red; exit 1 }
+  if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+    Write-Host 'winget is not available. Install Docker Desktop manually: https://www.docker.com/products/docker-desktop' -ForegroundColor Red
+    exit 1
+  }
+  winget install -e --id Docker.DockerDesktop --accept-package-agreements --accept-source-agreements
+  if (-not (Find-Docker)) {
+    Write-Host 'Docker Desktop was installed but needs a restart (or sign out and in) to finish. Restart, then run .\setup.ps1 again.' -ForegroundColor Yellow
+    exit 1
+  }
+}
+
 docker info *> $null
 if ($LASTEXITCODE -ne 0) {
-  Write-Host 'Docker is installed but not running. Start Docker Desktop and run this script again.' -ForegroundColor Red
-  exit 1
+  $desktop = Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'
+  if (Test-Path $desktop) {
+    Write-Host 'Starting Docker Desktop (the first start can take a few minutes; accept any prompts it shows)...'
+    Start-Process $desktop
+  }
+  $ready = $false
+  for ($i = 0; $i -lt 60; $i++) {
+    Start-Sleep -Seconds 5
+    docker info *> $null
+    if ($LASTEXITCODE -eq 0) { $ready = $true; break }
+  }
+  if (-not $ready) {
+    Write-Host 'Docker did not become ready. Open Docker Desktop, wait until it is running, then run this script again.' -ForegroundColor Red
+    exit 1
+  }
 }
 
 $envFile = Join-Path $PSScriptRoot '.env'
