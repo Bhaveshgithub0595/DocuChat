@@ -56,7 +56,7 @@ Not included: **Excel files**, **OCR** (scanned PDFs get a warning and no chunks
 - **Limited evaluation:** 20 questions on small synthetic documents plus three synthetic large-PDF runs; this says little about arbitrary real-world documents (messy layouts, scans, very large tables, other languages).
 
 ## Requirements
-Docker Desktop (Compose v2) for the one-command start. Node 20+ only for development without Docker.
+Git, a free Gemini API key (https://aistudio.google.com/apikey, no card), and Docker. The setup script installs and starts Docker if it is missing; Docker Desktop (Compose v2) or Colima on a Mac without admin rights. Node 20+ is needed only for development without Docker.
 
 ## Start (one command, everything in Docker)
 
