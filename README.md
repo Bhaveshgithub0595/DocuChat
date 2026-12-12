@@ -4,6 +4,20 @@ Upload private documents and ask questions about them. Answers come from the doc
 
 Status: complete and verified locally. Authentication, private document upload and management (PDF, DOCX, TXT), versioning (only the latest ready version is searched), deletion with cleanup, text extraction and chunking, Gemini embeddings, hybrid retrieval, and conversational answers with validated citations are all implemented. Embedding is rate-limit tolerant (per-batch retries, adaptive pacing, saved progress that resumes after a requeue or crash). Everything starts with one Docker command (see Start). A 20-question evaluation against real Gemini and 40-, 100- and 250-page stress tests were run with synthetic documents (see Evaluation and Large-PDF test below).
 
+## Quick start (one command)
+
+You need **Docker** (Docker Desktop on Windows/macOS) and a **free Gemini API key** (no card): https://aistudio.google.com/apikey
+
+```
+git clone https://github.com/Bhaveshgithub0595/DocuChat.git
+cd DocuChat
+```
+Then run one of:
+- Windows PowerShell: `.\setup.ps1` (if scripts are blocked: `powershell -ExecutionPolicy Bypass -File .\setup.ps1`)
+- macOS / Linux: `sh setup.sh`
+
+The script generates a secure `JWT_SECRET` for you, asks you to paste your Gemini key (hidden, stored only in the git-ignored `.env`), and starts everything. Open **http://localhost:3000** when the build finishes (a few minutes the first time), sign up, accept the notice, upload a small dummy document and ask questions. Stop with Ctrl+C, then `docker compose --profile app down` (add `-v` to also delete all data). Re-running the script reuses your saved `.env`. Use only dummy or public documents. Details and manual setup are under Start below.
+
 ## Architecture
 
 ```
