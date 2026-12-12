@@ -28,6 +28,9 @@ start_colima() {
 }
 
 OS=$(uname -s)
+# Homebrew may be configured to ask before installing; the script must run unattended.
+unset HOMEBREW_ASK
+export HOMEBREW_NO_ENV_HINTS=1 NONINTERACTIVE=1
 
 if [ "$OS" = "Darwin" ]; then
   if ! docker info >/dev/null 2>&1; then
