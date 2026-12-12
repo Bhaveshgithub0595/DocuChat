@@ -6,7 +6,12 @@ Status: complete and verified locally. Authentication, private document upload a
 
 ## Quick start (one command)
 
-You need only a **free Gemini API key** (no card): https://aistudio.google.com/apikey. The script installs and starts **Docker** for you if it is missing (winget on Windows, Homebrew on macOS, the official installer on Linux). On a Mac where you are not an administrator, the script installs Docker through Colima instead (no password or admin rights needed). On Windows, Docker Desktop may need a restart after its first install; just run the script again.
+This is the recommended path. You need **Git**, a **free Gemini API key** (no card): https://aistudio.google.com/apikey, and **Docker**. You do not need to install or configure PostgreSQL, Node.js or any individual service; everything runs in containers. Free ports 3000 and 4000 on localhost are required.
+
+The script tries to install and start Docker if it is missing, but this is best effort. **The most reliable route is to install and start Docker yourself first** (Docker Desktop on Windows/macOS, Docker Engine with Compose v2 on Linux), then run the script.
+- **Windows:** installs Docker Desktop with `winget` (one admin prompt) and starts it. A restart may be needed after the first install; then run the script again.
+- **macOS:** starts Docker Desktop if it is installed. Otherwise it needs Homebrew: for an admin user it installs Docker Desktop (may ask for your password); for a non-admin user it falls back to Colima (a user-space Docker runtime). The Colima fallback is implemented in the script but is **not verified end to end**: a Mac test where Docker Desktop was downloaded but did not start ended in `Killed: 9 docker info` and `context canceled`. If that happens, open Docker Desktop manually, wait until it reports running, and re-run the script.
+- **Linux:** if Docker is missing, it runs the official installer (`get.docker.com`) with `sudo`, which needs administrator rights.
 
 ```
 git clone https://github.com/Bhaveshgithub0595/DocuChat.git
@@ -16,7 +21,7 @@ Then run one of:
 - Windows PowerShell: `.\setup.ps1` (if scripts are blocked: `powershell -ExecutionPolicy Bypass -File .\setup.ps1`)
 - macOS / Linux: `sh setup.sh`
 
-The script generates a secure `JWT_SECRET` for you, asks you to paste your Gemini key (hidden, stored only in the git-ignored `.env`), and starts everything. The browser opens automatically at **http://localhost:3000** once the app is ready (a few minutes the first time); sign up, accept the notice, upload a small dummy document and ask questions. Stop with Ctrl+C, then `docker compose --profile app down` (add `-v` to also delete all data). Re-running the script reuses your saved `.env`. Use only dummy or public documents. Details and manual setup are under Start below.
+The script generates a secure `JWT_SECRET` (an existing valid one in `.env` is kept) and asks you to paste your Gemini key (hidden input; press Enter to skip, but then the app cannot index documents or answer). The key is stored only in the git-ignored root `.env` and is passed to the containers at runtime; it is not committed or built into any Docker image. The script then starts everything and opens **http://localhost:3000/login** in a private/incognito window (Edge or Chrome, or Firefox on macOS/Linux; the default browser if none is found) once the web server responds (a few minutes the first time; it polls the page, and the web service starts only after the API is healthy and the worker has started). Sign up, accept the notice, upload a small dummy document and ask questions. Press Ctrl+C to stop: the script then runs `docker compose --profile app down` itself (your data stays in Docker volumes; run `docker compose --profile app down -v` to also delete all data). Re-running reuses your saved `.env`. Each machine has its own local database, so accounts and documents are not shared between machines. Use only dummy or public documents. If you would rather write `.env` yourself, see the manual route under Start below.
 
 
 ## Architecture
@@ -56,9 +61,11 @@ Not included: **Excel files**, **OCR** (scanned PDFs get a warning and no chunks
 - **Limited evaluation:** 20 questions on small synthetic documents plus three synthetic large-PDF runs; this says little about arbitrary real-world documents (messy layouts, scans, very large tables, other languages).
 
 ## Requirements
-Git, a free Gemini API key (https://aistudio.google.com/apikey, no card), and Docker. The setup script installs and starts Docker if it is missing; Docker Desktop (Compose v2) or Colima on a Mac without admin rights. Node 20+ is needed only for development without Docker.
+Git, a free Gemini API key (https://aistudio.google.com/apikey, no card), and Docker with Compose v2 (see Quick start for what the setup script can install). Node 20+ is needed only for development without Docker; PostgreSQL never needs to be installed.
 
-## Start (one command, everything in Docker)
+## Start manually (alternative to Quick start: you write `.env` yourself)
+
+Use this only if you prefer to configure `.env` yourself instead of running the setup script. Everything still runs in Docker.
 
 1. Create a file named `.env` **in the repository root** (next to `docker-compose.yml`; it is git-ignored and never copied into an image):
    ```
@@ -294,4 +301,9 @@ npm test                        # full API suite (vitest)
 Stop the host `dev:api` and `dev:worker` first (the worker tests must be the only worker). The suite talks to a local fake Gemini, never to Google, and needs no API key. Type checks and the production build: `npx tsc --noEmit -p apps/api` and `npm run build -w apps/api`.
 
 ## AI assistance
-GitHub Copilot CLI and ChatGPT were used as AI assistants during development. Copilot CLI worked inside the repository and helped with implementation, code review, testing and documentation. ChatGPT was used outside the repository for architecture discussions, implementation planning, reviewing shared code excerpts and test results, and drafting prompts and documentation. It did not directly access the local repository or execute tests. The developer made the architectural and product decisions, reviewed the work step by step, approved each milestone, and made the final decisions before anything was committed. AI suggestions were not accepted unreviewed: the automated tests, real-Gemini evaluation and stress tests described above provide the evidence for the reported results.
+GitHub Copilot CLI and ChatGPT were used as AI assistants during development. Copilot CLI worked inside the repository and helped with implementation, code review, testing and documentation. ChatGPT was used outside the repository for architecture discussions, implementation planning, reviewing shared code excerpts and test results, and drafting prompts and documentation. It did not directly access the local repository or execute tests. The developer made the architectural and product decisions, reviewed the work step by step, approved each milestone, and made the final decisions before anything was committed. AI suggestions were not accepted unreviewed: the automated tests, real-Gemini evaluation and stress tests described above, plus code review, provide the evidence for the reported results. Neither assistant independently verified its own output; checking was done by the developer, the tests and the evaluation runs.
+
+Representative prompts for the main development areas are in [AI_PROMPTS.md](AI_PROMPTS.md). They document the workflow and are not a complete transcript.
+
+### One AI mistake and how it was caught
+During deployment research, an AI-generated feasibility report said Vercel Hobby functions could run for up to 300 seconds. Checking the official Vercel documentation showed the Hobby limit is 60 seconds; 300 seconds applies to the Pro plan. This mattered because DocuChat's Gemini requests and retry behaviour could exceed 60 seconds. The discrepancy was caught by verifying the claim against the provider's own documentation, the deployment decision was revised, and the unverified migration was not undertaken. DocuChat has not been deployed to Vercel; this is an example of checking AI-generated technical claims independently.

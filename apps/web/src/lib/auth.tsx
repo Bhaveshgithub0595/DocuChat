@@ -24,8 +24,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(async () => {
     await api("/auth/logout", { method: "POST" });
-    router.replace("/login");
-  }, [router]);
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+    window.location.href = "/login";
+  }, []);
 
   if (!user) {
     return (

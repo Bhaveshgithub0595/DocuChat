@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import { LockIcon, MailIcon, UserIcon } from "@/components/ui/icons";
@@ -10,7 +9,6 @@ import { AuthField, PasswordField } from "./AuthField";
 import { FormError, SubmitButton } from "./FormParts";
 
 export default function SignupForm() {
-  const router = useRouter();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -28,7 +26,9 @@ export default function SignupForm() {
     setBusy(true);
     try {
       await api("/auth/signup", { method: "POST", body: JSON.stringify({ name: name.trim(), email, password }) });
-      router.push("/documents");
+      // A full page load drops all in-memory state, so the next account never sees the previous account's cached screens.
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.href = "/documents";
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong");
     } finally {
@@ -45,7 +45,7 @@ export default function SignupForm() {
           label="Full name"
           required
           maxLength={100}
-          autoComplete="name"
+          autoComplete="off"
           placeholder="Your full name"
           icon={<UserIcon className="h-5 w-5" />}
           value={name}
@@ -56,7 +56,7 @@ export default function SignupForm() {
           label="Email address"
           type="email"
           required
-          autoComplete="email"
+          autoComplete="off"
           placeholder="you@company.com"
           icon={<MailIcon className="h-5 w-5" />}
           value={email}

@@ -171,10 +171,18 @@ $DOCKER compose --profile app down >/dev/null 2>&1 || true
     if curl -fsS -o /dev/null http://localhost:3000/login 2>/dev/null; then
       case "$OS" in
         MINGW*|MSYS*|CYGWIN*) cmd.exe //c start "" http://localhost:3000/login >/dev/null 2>&1 || powershell.exe -NoProfile -Command "Start-Process 'http://localhost:3000/login'" >/dev/null 2>&1 ;;
-        Darwin) open http://localhost:3000/login ;;
+        Darwin)
+          # Private window so the browser does not offer saved logins; falls back to the default browser.
+          if [ -d "/Applications/Google Chrome.app" ]; then open -na "Google Chrome" --args --incognito http://localhost:3000/login
+          elif [ -d "/Applications/Microsoft Edge.app" ]; then open -na "Microsoft Edge" --args --inprivate http://localhost:3000/login
+          elif [ -d "/Applications/Firefox.app" ]; then open -na Firefox --args -private-window http://localhost:3000/login
+          else open http://localhost:3000/login; fi ;;
         *)
           if grep -qi microsoft /proc/version 2>/dev/null; then
             cmd.exe /c start "" http://localhost:3000/login >/dev/null 2>&1 || true
+          elif command -v google-chrome >/dev/null 2>&1; then google-chrome --incognito http://localhost:3000/login >/dev/null 2>&1 &
+          elif command -v chromium >/dev/null 2>&1; then chromium --incognito http://localhost:3000/login >/dev/null 2>&1 &
+          elif command -v firefox >/dev/null 2>&1; then firefox --private-window http://localhost:3000/login >/dev/null 2>&1 &
           elif command -v xdg-open >/dev/null 2>&1; then
             xdg-open http://localhost:3000/login >/dev/null 2>&1 || true
           fi

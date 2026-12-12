@@ -108,7 +108,7 @@ Remove-Item Env:GEMINI_API_KEY, Env:JWT_SECRET -ErrorAction SilentlyContinue
 try { docker compose --profile app down 2>&1 | Out-Null } catch { }
 Start-Job -ScriptBlock {
   for ($i = 0; $i -lt 120; $i++) {
-    try { Invoke-WebRequest -Uri 'http://localhost:3000/login' -UseBasicParsing -TimeoutSec 3 | Out-Null; Start-Process 'cmd.exe' -ArgumentList '/c start "" http://localhost:3000/login' -WindowStyle Hidden; break } catch { Start-Sleep -Seconds 5 }
+    try { Invoke-WebRequest -Uri 'http://localhost:3000/login' -UseBasicParsing -TimeoutSec 3 | Out-Null; $u = 'http://localhost:3000/login'; $b = @(@('Microsoft\Edge\Application\msedge.exe','-inprivate'), @('Google\Chrome\Application\chrome.exe','--incognito')) | ForEach-Object { foreach ($r in $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA) { $f = Join-Path $r $_[0]; if (Test-Path $f) { ,@($f, $_[1]); break } } } | Select-Object -First 1; if ($b) { Start-Process $b[0] -ArgumentList $b[1], $u } else { Start-Process 'cmd.exe' -ArgumentList "/c start """" $u" -WindowStyle Hidden }; break } catch { Start-Sleep -Seconds 5 }
   }
 } | Out-Null
 
