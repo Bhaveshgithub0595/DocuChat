@@ -18,7 +18,7 @@ wait_for_docker() {
 # macOS without admin rights cannot install Docker Desktop, so fall back to Colima (user-space Docker runtime).
 install_colima() {
   echo "Installing Docker through Colima (no admin rights needed)..."
-  brew install colima docker docker-compose
+  yes | brew install colima docker docker-compose
   mkdir -p "$HOME/.docker/cli-plugins"
   ln -sf "$(brew --prefix)/opt/docker-compose/bin/docker-compose" "$HOME/.docker/cli-plugins/docker-compose"
 }
@@ -45,7 +45,7 @@ if [ "$OS" = "Darwin" ]; then
       exit 1
     elif id -Gn | tr ' ' '\n' | grep -qx admin; then
       echo "Installing Docker Desktop (may ask for your password)..."
-      brew reinstall --cask docker || brew install --cask docker || install_colima
+      yes | brew reinstall --cask docker || yes | brew install --cask docker || install_colima
       if [ -d /Applications/Docker.app ]; then open -a Docker || true; else start_colima || true; fi
     else
       install_colima
