@@ -62,9 +62,8 @@ if (-not $secret -or $secret.Length -lt 32) {
 
 function Clean-Key($raw) {
   if (-not $raw) { return '' }
-  if ($raw -match 'AIza[0-9A-Za-z_-]{35}') { return $Matches[0] }
-  $k = ($raw -replace '[^A-Za-z0-9_-]', '')
-  if ($k.Length -ge 30) { return $k }
+  $k = ($raw -replace '\x1b\[20[01]~', '' -replace '[^\x21-\x7e]', '')
+  if ($k.Length -ge 20) { return $k }
   return ''
 }
 
@@ -80,7 +79,7 @@ if (-not $key) {
     $raw = [System.Net.NetworkCredential]::new('', $secure).Password
     if (-not $raw) { break }
     $key = Clean-Key $raw
-    if (-not $key) { Write-Host 'That does not look like a Gemini key (it usually starts with AIza). Try again.' }
+    if (-not $key) { Write-Host 'That does not look like a Gemini key (too short). Try again.' }
   }
   $lines = @($lines | Where-Object { $_ -notmatch '^\s*GEMINI_API_KEY\s*=' })
   if ($key) {

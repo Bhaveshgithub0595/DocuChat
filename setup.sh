@@ -104,11 +104,9 @@ if [ "${#secret}" -lt 32 ]; then
 fi
 
 clean_key() {
-  k=$(printf '%s' "$1" | grep -o 'AIza[0-9A-Za-z_-]\{35\}' | head -n 1 || true)
-  if [ -z "$k" ]; then
-    k=$(printf '%s' "$1" | sed 's/\[20[01]~//g' | tr -cd 'A-Za-z0-9_-')
-    [ "${#k}" -ge 30 ] || k=""
-  fi
+  esc=$(printf '\033')
+  k=$(printf '%s' "$1" | sed "s/${esc}\[20[01]~//g; s/\[20[01]~//g" | tr -cd '\041-\176')
+  [ "${#k}" -ge 20 ] || k=""
   printf '%s' "$k"
 }
 
@@ -131,7 +129,7 @@ if [ -z "$key" ]; then
     echo
     [ -n "$raw" ] || break
     key=$(clean_key "$raw")
-    [ -n "$key" ] || echo "That does not look like a Gemini key (it usually starts with AIza). Try again."
+    [ -n "$key" ] || echo "That does not look like a Gemini key (too short). Try again."
   done
   grep -vE "^[[:space:]]*GEMINI_API_KEY[[:space:]]*=" .env > .env.tmp || true
   mv .env.tmp .env
