@@ -28,3 +28,6 @@ This file holds **representative prompts** that document how AI assistants (GitH
 
 ## Setup scripts (added later)
 > Make `setup.ps1` (Windows) and `setup.sh` (macOS/Linux) start the whole stack: install or start Docker when possible, generate `JWT_SECRET`, prompt for the Gemini key with hidden input, store both in the git-ignored `.env`, and open the browser only once the web server responds.
+
+## Issues found while using AI
+Issues that came up during AI-assisted development (Mac setup not verified, an incomplete first Docker setup, missing origin checks on login, signup and logout, and loose logout token validation) are described in the README under "How AI was used". They were found by testing and review, and the fixes were made with the same assistants.
