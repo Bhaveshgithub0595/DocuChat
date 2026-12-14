@@ -68,12 +68,6 @@ Stack: Next.js, TypeScript and Tailwind for the website; Express and TypeScript 
 - **Slow and careful embedding.** The free Gemini tier has tight limits, so files are embedded in small batches with retries, and progress is saved so a crash can resume.
 - **Exact search instead of an approximate index.** It never hides a match, but it gets slower as one user's chunk count grows.
 
-## What I chose not to build, and why
-- **Excel files:** to keep the first version focused on getting PDF, Word and text answers right.
-- **Scanned documents (OCR):** scanned PDFs are accepted but give a warning and no searchable text.
-- **Reading charts and images:** tables are extracted as plain text, but pictures and charts are not interpreted.
-- **Withdrawing consent:** users accept a data-use notice once; there is no button to withdraw it.
-
 ## Biggest risks
 - **Free Gemini limits:** quotas are low and not published, so big files can be slow and answers can sometimes say the service is busy.
 - **Privacy:** document text and questions go to Google. On the free tier Google may use them to improve its products. Use dummy or public documents only.
