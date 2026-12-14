@@ -1,36 +1,10 @@
 # Chat With Your Documents
 
-Upload private documents and ask questions about them. Answers come from the document with page references (RAG).
+Detailed technical notes for DocuChat. The reviewer-facing overview (demo video, one-command setup, key decisions, exclusions, risks, AI use) is in README.md; this file keeps the implementation detail.
 
-Status: complete and verified locally. Authentication, private document upload and management (PDF, DOCX, TXT), versioning (only the latest ready version is searched), deletion with cleanup, text extraction and chunking, Gemini embeddings, hybrid retrieval, and conversational answers with validated citations are all implemented. Embedding is rate-limit tolerant (per-batch retries, adaptive pacing, saved progress that resumes after a requeue or crash). Everything starts with one Docker command (see Start). A 20-question evaluation against real Gemini and 40-, 100- and 250-page stress tests were run with synthetic documents (see Evaluation and Large-PDF test below).
+Status: complete and verified locally. Authentication, private document upload and management (PDF, DOCX, TXT), versioning (only the latest ready version is searched), deletion with cleanup, text extraction and chunking, Gemini embeddings, hybrid retrieval, and conversational answers with validated citations are all implemented. Embedding is rate-limit tolerant (per-batch retries, adaptive pacing, saved progress that resumes after a requeue or crash). Everything starts with one Docker command (see the README). A 20-question evaluation against real Gemini and 40-, 100- and 250-page stress tests were run with synthetic documents (see Evaluation and Large-PDF test below).
 
-## Demo video
-
-[Watch the DocuChat Demo](https://drive.google.com/file/d/1s94kM4esoujWw9QxsMcpjhQRLKYhmvcy/view?usp=sharing)
-
-The video demonstrates the application's setup and key workflows, including authentication, document upload, document Q&A, version replacement, deletion, and user isolation.
-
-## Quick start (one command)
-
-This is the recommended path. You need **Git**, a **free Gemini API key**: https://aistudio.google.com/apikey, and **Docker**. You do not need to install or configure PostgreSQL, Node.js or any individual service; everything runs in containers. Free ports 3000 and 4000 on localhost are required.
-
-The script tries to install and start Docker if it is missing, but this is best effort. **The most reliable route is to install and start Docker yourself first** (Docker Desktop on Windows/macOS, Docker Engine with Compose v2 on Linux), then run the script.
-- **Windows:** installs Docker Desktop with `winget` (one admin prompt) and starts it. A restart may be needed after the first install; then run the script again.
-- **macOS:** starts Docker Desktop if it is installed. Otherwise it needs Homebrew: for an admin user it installs Docker Desktop (may ask for your password); for a non-admin user it falls back to Colima (a user-space Docker runtime). The Colima fallback is implemented in the script but is **not verified end to end**: a Mac test where Docker Desktop was downloaded but did not start ended in `Killed: 9 docker info` and `context canceled`. If that happens, open Docker Desktop manually, wait until it reports running, and re-run the script.
-- **Linux:** if Docker is missing, it runs the official installer (`get.docker.com`) with `sudo`, which needs administrator rights.
-
-```
-git clone https://github.com/Bhaveshgithub0595/DocuChat.git
-cd DocuChat
-```
-Then run one of:
-- Windows PowerShell: `.\setup.ps1` (if scripts are blocked: `powershell -ExecutionPolicy Bypass -File .\setup.ps1`)
-- macOS / Linux: `sh setup.sh`
-
-The script generates a secure `JWT_SECRET` (an existing valid one in `.env` is kept) and asks you to paste your Gemini key (hidden input; press Enter to skip, but then the app cannot index documents or answer). The key is stored only in the git-ignored root `.env` and is passed to the containers at runtime; it is not committed or built into any Docker image. The script then starts everything and opens **http://localhost:3000/login** in a private/incognito window (Edge or Chrome, or Firefox on macOS/Linux; the default browser if none is found) once the web server responds (a few minutes the first time; it polls the page, and the web service starts only after the API is healthy and the worker has started). Sign up, accept the notice, upload a small dummy document and ask questions. Press Ctrl+C to stop: the script then runs `docker compose --profile app down` itself (your data stays in Docker volumes; run `docker compose --profile app down -v` to also delete all data). Re-running reuses your saved `.env`. Each machine has its own local database, so accounts and documents are not shared between machines. Use only dummy or public documents. If you would rather write `.env` yourself, see the manual route under Start below.
-
-
-## Architecture
+## Architecture and components
 
 ```
 Browser -> Next.js web (same-origin /api proxy) -> Express API -> PostgreSQL + pgvector
@@ -49,27 +23,7 @@ Browser -> Next.js web (same-origin /api proxy) -> Express API -> PostgreSQL + p
 - **Ownership:** documents, versions, chunks and conversations carry the owner's `user_id`. Retrieval uses one shared SQL filter (see Retrieval), so another user's data cannot be searched; a foreign document id gives the same 404 as a missing one.
 - **Version activation:** a new version uploads and processes while the old one stays active and searchable. Chunks, embeddings and the activation are written in one transaction when processing succeeds, so only the latest completely processed version is ever searched. A failure leaves the old version active.
 
-## Design decisions and trade-offs
-- **Hybrid retrieval with Reciprocal Rank Fusion** (vector similarity plus keyword search). Why: meaning search finds paraphrases, keyword search reliably finds exact numbers, names and clause numbers. Trade-off: RRF uses ranks only, so there is no calibrated relevance cut-off, and keyword matching is English only.
-- **Atomic version activation.** Why: users make real decisions from the answers, so a half-processed or stale version must never be searched. Trade-off: a version is invisible until it is completely processed, and large files take minutes.
-- **Server-validated citations.** Why: the model can only cite passages it was given, and the server builds the document name, page and section from stored data. Trade-off: an answer with a missing or invalid citation is rejected outright (a fixed "unsupported" reply), even when the text was fine.
-- **Rate-limit-aware embedding** (small batches, adaptive pacing, per-batch retries, a staging table that is reused after a retry or crash). Why: the Gemini free tier has low, unpublished quotas and a 100-page run failed before this was added (see Large-PDF test). Trade-off: more moving parts (migration `010`, lease heartbeat), slower indexing, and the pacer is per worker process.
-- **Exact vector scan, no ANN index.** Why: filtering after an approximate search could hide matches. Trade-off: cost grows with a user's chunk count.
-
-## Exclusions (deliberate first-version scope)
-Not included: **Excel files**, **OCR** (scanned PDFs get a warning and no chunks), **understanding of images and charts** (tables and charts are read as plain text), and **withdrawing AI consent**. These were left out to keep the first version focused on getting PDF, DOCX and TXT retrieval and citations correct and well tested.
-
-## Biggest risks
-- **Gemini quotas and free-tier limits:** low, unpublished limits can slow indexing or give a temporary "busy" answer; question embeddings are not paced.
-- **Data handling and privacy:** document excerpts and questions go to Google Gemini, and on the free tier Google may use them to improve its products. Use only dummy or public documents; users must accept a notice first.
-- **Citations do not prove the answer:** validation proves the cited passage exists and a shown quote is verbatim, not that the passage truly supports the claim. Check important answers against the source.
-- **Prompt injection cannot be fully eliminated:** the prompt and JSON data block reduce it and server validation limits the damage, but a model can still be influenced by malicious document text.
-- **Limited evaluation:** 20 questions on small synthetic documents plus three synthetic large-PDF runs; this says little about arbitrary real-world documents (messy layouts, scans, very large tables, other languages).
-
-## Requirements
-Git, a free Gemini API key (https://aistudio.google.com/apikey), and Docker with Compose v2 (see Quick start for what the setup script can install). Node 20+ is needed only for development without Docker; PostgreSQL never needs to be installed.
-
-## Start manually (alternative to Quick start: you write `.env` yourself)
+## Start manually (alternative to the README Quick start: you write `.env` yourself)
 
 Use this only if you prefer to configure `.env` yourself instead of running the setup script. Everything still runs in Docker.
 
@@ -150,7 +104,7 @@ GEMINI_EMBEDDING_MODEL=gemini-embedding-2
 ```
 **Where to put the key:** `apps/api/.env` for `npm run dev:api` / `npm run dev:worker` (both read it). For the Docker `app` profile, compose reads `GEMINI_API_KEY` from your shell or from a root `.env` (git-ignored) and gives it to both the `api` and `worker` containers. The key is never baked into an image (`.dockerignore` excludes `.env` files) and the web app never sees it (no `NEXT_PUBLIC_` variable; the Gemini SDK is only a dependency of `apps/api`).
 
-> **Privacy: Google Gemini free tier.** Document text (chunks) and, your questions and the retrieved excerpts are sent to Google's Gemini API. On Google's **free tier**, Google's terms allow submitted content to be used to improve its products, and this is **not** the same data treatment as the paid tier. Use only synthetic, public or dummy documents while the free tier is configured; do not upload personal, confidential or sensitive files. The chat UI shows this notice and the server records each user's acceptance before the first AI interaction; nothing is sent to Google before that. Check Google's current terms before relying on this description.
+> **Privacy: Google Gemini free tier.** Document text (chunks), your questions and the retrieved excerpts are sent to Google's Gemini API. On Google's **free tier**, Google's terms allow submitted content to be used to improve its products, and this is **not** the same data treatment as the paid tier. Use only synthetic, public or dummy documents while the free tier is configured; do not upload personal, confidential or sensitive files. The chat UI shows this notice and the server records each user's acceptance before the first AI interaction; nothing is sent to Google before that. Check Google's current terms before relying on this description.
 >
 > **Free-tier limits:** the free tier has low, changing requests-per-minute/day and token limits, which Google applies per project and does not guarantee. Large documents need many embedding requests and may be slowed or fail with "rate limiting" (the worker retries each batch with backoff, saves finished batches and resumes; at most 3 job attempts and a 30-minute cap). See your limits in Google AI Studio.
 
@@ -180,7 +134,7 @@ Authentication currently uses **email and password** only (there is no Google or
 - Manual test: upload a TXT, click **New version** with another file, watch the "being processed" note, then open **Versions**. Upload a corrupt PDF as a new version: the previous version stays active and the failure shows with "file was removed". No rollback yet.
 
 ### Text extraction and chunking (RAG step 1)
-- When a version is processed, its text is split into chunks (about 800 tokens, hard limit 8,000 bytes each, ~300 characters overlap) with locations: PDF page, DOCX heading path, TXT line range. Tables become table chunks with the header repeated; oversized tables or cells are split with labels, never truncated. Chunks are stored in the same transaction that activates the version (migration `007`); `chunks_complete_at` marks success. Embeddings are not created yet (`embeddings_complete_at` stays empty).
+- When a version is processed, its text is split into chunks (about 800 tokens, hard limit 8,000 bytes each, ~300 characters overlap) with locations: PDF page, DOCX heading path, TXT line range. Tables become table chunks with the header repeated; oversized tables or cells are split with labels, never truncated. Chunking only prepares the chunks in memory; nothing is saved or activated at this step. Chunks are written later, together with their embeddings and the activation, in one transaction (see Embeddings), so a version is activated only after all its chunks and embeddings are ready.
 - Existing documents: run `npm run backfill:chunks` once. It only adds chunks to active versions that have none; safe to repeat, never changes status, activation or files.
 - Limits: PDF tables are read as plain text; pictures/charts are not read; no OCR (scanned PDFs get zero chunks and a warning).
 
@@ -257,7 +211,7 @@ The one-command start is described at the top (Start). `api` and `worker` share 
 Known limit: the per-user concurrent-upload counter is in memory, so it assumes a single API process.
 
 ### Manual test
-1. Start everything (see Start), sign up, open **Documents**.
+1. Start everything (README Quick start, or "Start manually" above), sign up, open **Documents**.
 2. Choose a PDF/DOCX/TXT: a progress bar shows, then the row shows **Processing**, then **Completed**.
 3. Try a `.exe` or a renamed text file as `.pdf`: it is rejected with a clear message.
 4. Click **View** to open the file; click **Delete** and confirm: the row vanishes at once and the file disappears from `uploads` shortly after.
@@ -270,11 +224,3 @@ npm run migrate                 # apply the 10 migrations
 npm test                        # full API suite (vitest)
 ```
 Stop the host `dev:api` and `dev:worker` first (the worker tests must be the only worker). The suite talks to a local fake Gemini, never to Google, and needs no API key. Type checks and the production build: `npx tsc --noEmit -p apps/api` and `npm run build -w apps/api`.
-
-## AI assistance
-GitHub Copilot CLI and ChatGPT were used as AI assistants during development. Copilot CLI worked inside the repository and helped with implementation, code review, testing and documentation. ChatGPT was used outside the repository for architecture discussions, implementation planning, reviewing shared code excerpts and test results, and drafting prompts and documentation. It did not directly access the local repository or execute tests. The developer made the architectural and product decisions, reviewed the work step by step, approved each milestone, and made the final decisions before anything was committed. AI suggestions were not accepted unreviewed: the automated tests, real-Gemini evaluation and stress tests described above, plus code review, provide the evidence for the reported results. Neither assistant independently verified its own output; checking was done by the developer, the tests and the evaluation runs.
-
-Representative prompts for the main development areas are in [AI_PROMPTS.md](../AI_PROMPTS.md). They document the workflow and are not a complete transcript.
-
-### One AI mistake and how it was caught
-During deployment research, an AI-generated feasibility report said Vercel Hobby functions could run for up to 300 seconds. Checking the official Vercel documentation showed the Hobby limit is 60 seconds; 300 seconds applies to the Pro plan. This mattered because DocuChat's Gemini requests and retry behaviour could exceed 60 seconds. The discrepancy was caught by verifying the claim against the provider's own documentation, the deployment decision was revised, and the unverified migration was not undertaken. DocuChat has not been deployed to Vercel; this is an example of checking AI-generated technical claims independently.
